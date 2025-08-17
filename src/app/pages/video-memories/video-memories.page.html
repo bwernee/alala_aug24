@@ -10,7 +10,11 @@
 
     <!-- Add button (hidden in Patient Mode) -->
     <ion-buttons slot="end">
-      <ion-button class="icon-btn" (click)="openAddMenu()" *ngIf="!isPatientMode" aria-label="Add Video">
+      <ion-button
+        class="icon-btn"
+        (click)="openAddMenu()"
+        *ngIf="!isPatientMode"
+        aria-label="Add Video">
         <ion-icon name="add-circle-outline" slot="icon-only"></ion-icon>
       </ion-button>
     </ion-buttons>
@@ -19,7 +23,7 @@
 
 <ion-content class="game-home-screen" [fullscreen]="true" id="video-memories-page">
 
-  <!-- Floating decor (optional to match other pages) -->
+  <!-- Floating decor -->
   <div class="floating-elements">
     <div class="floating-emoji emoji-1">🎬</div>
     <div class="floating-emoji emoji-2">💭</div>
@@ -41,13 +45,14 @@
     </div>
   </div>
 
-  <!-- Reels container -->
+  <!-- Reels -->
   <div class="reels-container" *ngIf="videos.length > 0" #reels>
-    <div
-      class="reel"
-      *ngFor="let v of videos; index as i"
-      [attr.data-index]="i">
+    <div class="reel" *ngFor="let v of videos; index as i" [attr.data-index]="i">
 
+      <!-- Delete “×” (hidden in Patient Mode) -->
+      <button class="delete-chip" *ngIf="!isPatientMode" (click)="deleteVideo(i)" aria-label="Delete video">×</button>
+
+      <!-- Video -->
       <video
         #vidRef
         class="reel-video"
@@ -62,17 +67,61 @@
         (click)="onVideoTap(i)">
       </video>
 
-      <!-- overlay: label/time -->
+      <!-- Overlay -->
       <div class="reel-overlay">
         <div class="reel-meta">
-          <div class="reel-title">{{ v.label || 'Video memory' }}</div>
+          <!-- Title row: view vs edit -->
+          <div class="reel-title-row">
+            <!-- VIEW MODE -->
+            <ng-container *ngIf="editingIndex !== i; else editField">
+              <div
+                class="reel-title"
+                [class.disabled]="isPatientMode"
+                (click)="!isPatientMode && startEdit(i)"
+                title="{{ isPatientMode ? '' : 'Click to edit name' }}">
+                {{ v.label || 'Video memory' }}
+              </div>
+
+              <!-- Edit button (hidden in Patient Mode) -->
+              <ion-button
+                *ngIf="!isPatientMode"
+                class="edit-title-btn"
+                fill="clear"
+                size="small"
+                (click)="startEdit(i)"
+                aria-label="Edit title">
+                <ion-icon name="create-outline"></ion-icon>
+              </ion-button>
+            </ng-container>
+
+            <!-- EDIT MODE -->
+            <ng-template #editField>
+              <ion-input
+                class="title-input"
+                [value]="editLabel"
+                [autofocus]="true"
+                (ionInput)="onEditLabelInput($event)"
+                (keydown.enter)="saveEdit(i)"
+                (ionBlur)="saveEdit(i)"
+                placeholder="Enter name">
+              </ion-input>
+
+              <ion-button fill="clear" size="small" (click)="saveEdit(i)" aria-label="Save title">
+                <ion-icon name="checkmark-outline"></ion-icon>
+              </ion-button>
+              <ion-button fill="clear" size="small" (click)="cancelEdit()" aria-label="Cancel edit">
+                <ion-icon name="close-outline"></ion-icon>
+              </ion-button>
+            </ng-template>
+          </div>
+
           <div class="reel-time">{{ v.createdAt | date:'mediumDate' }}</div>
         </div>
       </div>
 
-      <!-- bottom controls: [Play] [Slider] [Time] -->
+      <!-- Bottom controls: NOW visible in Patient Mode too -->
       <div class="reel-controls">
-        <!-- Play / Pause toggle (left of slider) -->
+        <!-- Play / Pause -->
         <ion-button
           fill="clear"
           class="play-toggle"
@@ -81,7 +130,7 @@
           <ion-icon [name]="isPlaying(i) ? 'pause' : 'play'"></ion-icon>
         </ion-button>
 
-        <!-- Slider (center) -->
+        <!-- Slider -->
         <ion-range
           class="reel-range"
           [value]="progress[i]?.current ?? 0"
@@ -90,9 +139,10 @@
           [disabled]="!(progress[i] && progress[i].duration > 0)">
         </ion-range>
 
-        <!-- Time readout (right) -->
+        <!-- Time -->
         <div class="time-readout">
-          {{ formatTime(progress[i]?.current || 0) }} / {{ formatTime(progress[i]?.duration || 0) }}
+          {{ formatTime(progress[i]?.current || 0) }} /
+          {{ formatTime(progress[i]?.duration || 0) }}
         </div>
       </div>
     </div>
