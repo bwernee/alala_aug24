@@ -18,7 +18,30 @@ interface GameCard {
   id?: string;
   label: string;     // still used as the photo's name/caption/alt
   image: string;
-  category: Category; // used for the quiz answer
+  category: Category; // used for the quiz answer (normalized)
+}
+
+/* ===== Custom categories ===== */
+const CATEGORIES_KEY = 'alala_custom_categories_v1';
+const CARDS_PREFIX   = 'alala_cards_';
+
+interface CustomCategory {
+  id: string;
+  name: string;
+  description?: string;
+  emoji?: string;
+  createdAt?: number;
+}
+
+interface RawCustomCard {
+  id: string;
+  categoryId: string;
+  type: 'photo' | 'video' | 'manual';
+  src: string;
+  label?: string;
+  audio?: string | null;
+  duration?: number;
+  createdAt?: number;
 }
 
 @Component({
@@ -108,37 +131,31 @@ export class CategoryMatchPage implements OnInit {
 
   // --------- Data loading & normalization ---------
   private loadAllCardsAndCategories() {
-    // We support multiple localStorage keys like before, but we now PREFER r.category if present.
+    // Keep your legacy/local keys scan
     const merged: GameCard[] = [];
     const seen = new Set<string>();
 
     const keysToScan = [
-      // legacy keys we saw before
-      'peopleCards', 'personCards', 'people', 'people_cards', 'person_cards', 'peopleList', 'personList',
-      'placesCards', 'placeCards', 'places', 'places_cards', 'place_cards', 'placesList', 'placeList',
-      'objectsCards', 'objectCards', 'objects', 'objects_cards', 'object_cards', 'objectsList', 'objectList',
+      // legacy/builtin-like keys
+      'peopleCards','personCards','people','people_cards','person_cards','peopleList','personList',
+      'placesCards','placeCards','places','places_cards','place_cards','placesList','placeList',
+      'objectsCards','objectCards','objects','objects_cards','object_cards','objectsList','objectList',
       // generic fallbacks
-      'cards', 'memories', 'memoryCards'
+      'cards','memories','memoryCards'
     ];
 
-    // helper to push normalized card
     const pushCard = (r: RawCard, fallbackCategory: string | null) => {
       const label = (r.label || r.name || '').toString().trim();
       const image = (r.image ?? r.photoUrl ?? r.photo ?? r.imagePath ?? '').toString();
-
-      // Prefer user-entered category if we have it; else fallback to bucket name
       const rawCat = (r.category ?? fallbackCategory ?? '').toString().trim();
       const cat = this.normalizeCategoryForStorage(rawCat) || 'uncategorized';
-
       if (!label) return;
       const key = `${label.toLowerCase()}::${image}::${cat}`;
       if (seen.has(key)) return;
       seen.add(key);
-
       merged.push({ id: r.id, label, image, category: cat });
     };
 
-    // Scan all keys
     for (const key of keysToScan) {
       const raw = localStorage.getItem(key);
       if (!raw) continue;
@@ -146,27 +163,87 @@ export class CategoryMatchPage implements OnInit {
       try { arr = JSON.parse(raw); } catch { arr = []; }
       if (!Array.isArray(arr)) continue;
 
-      // attempt to infer fallback from key
       let fallback: string | null = null;
       if (/people|person/i.test(key)) fallback = 'people';
-      else if (/place/i.test(key)) fallback = 'places';
-      else if (/object/i.test(key)) fallback = 'objects';
+      else if (/place/i.test(key))     fallback = 'places';
+      else if (/object/i.test(key))    fallback = 'objects';
 
       for (const r of arr) pushCard(r, fallback);
     }
 
+    // ✅ Add customs (photo cards mapped to their category names)
+    const { cards: customCards, categories: customDisplayCats } = this.loadCustomGameCardsAndCats();
+    for (const c of customCards) {
+      const key = `${c.label.toLowerCase()}::${c.image}::${c.category}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(c);
+      }
+    }
+
     this.gameCards = merged;
 
-    // Build category display list (Title Case), unique & de-duplicated with defaults
+    // Build category display list (title case), merging defaults & customs
     const userCats = Array.from(
       new Set(
-        merged
-          .map(c => this.displayCategory(c.category))
-          .filter(c => !!c)
+        merged.map(c => this.displayCategory(c.category)).filter(Boolean)
       )
     );
-    const mergedCats = Array.from(new Set([...userCats, ...this.DEFAULT_CATEGORIES]));
-    this.allCategories = mergedCats.slice(0); // copy
+    const mergedCats = Array.from(new Set([
+      ...userCats,
+      ...customDisplayCats,       // ✅ include custom category names
+      ...this.DEFAULT_CATEGORIES  // keep your defaults as fillers
+    ]));
+    this.allCategories = mergedCats.slice(0);
+  }
+
+  /* ======== Custom category helpers ======== */
+  private getAllUserCategories(): CustomCategory[] {
+    try {
+      const raw = localStorage.getItem(CATEGORIES_KEY);
+      const arr = raw ? JSON.parse(raw) as CustomCategory[] : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch { return []; }
+  }
+
+  private readCustomCards(categoryId: string): RawCustomCard[] {
+    try {
+      const raw = localStorage.getItem(`${CARDS_PREFIX}${categoryId}`);
+      return raw ? JSON.parse(raw) as RawCustomCard[] : [];
+    } catch { return []; }
+  }
+
+  /** Read all custom photo cards and convert into GameCard[] with the category name used as answer */
+  private loadCustomGameCardsAndCats(): { cards: GameCard[]; categories: string[] } {
+    const cats = this.getAllUserCategories();
+    if (cats.length === 0) return { cards: [], categories: [] };
+
+    const cards: GameCard[] = [];
+    const categories = new Set<string>();
+
+    for (const cat of cats) {
+      const display = this.displayCategory(cat.name || 'Custom');
+      categories.add(display);
+
+      const raw = this.readCustomCards(cat.id).filter(c => c.type === 'photo');
+
+      for (const r of raw) {
+        const label = (r.label || 'Untitled').toString().trim();
+        const image = (r.src || '').toString().trim();
+        if (!label || !image) continue;
+
+        // Store normalized category internally, display via displayCategory()
+        const norm = this.normalizeCategoryForStorage(cat.name || 'custom');
+        cards.push({
+          id: r.id,
+          label,
+          image,
+          category: norm
+        });
+      }
+    }
+
+    return { cards, categories: Array.from(categories) };
   }
 
   private displayCategory(cat: string): string {

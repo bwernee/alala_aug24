@@ -15,16 +15,13 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Capacitor } from '@capacitor/core';
 
 interface VideoMeta {
-  id: string;          // unique id
-  path: string;        // filesystem path (e.g., 'videos/abc123.mp4')
-  label?: string;      // user label
-  createdAt: number;   // timestamp (ms)
-  poster?: string;     // optional poster path
+  id: string;
+  path: string;
+  label?: string;
+  createdAt: number;
+  poster?: string;
 }
-
-interface VideoView extends VideoMeta {
-  src: string;         // playable URL (convertFileSrc or blob URL)
-}
+interface VideoView extends VideoMeta { src: string; }
 
 const STORAGE_KEY = 'alala_videos_v1';
 
@@ -40,24 +37,35 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('reels') reelsEl?: ElementRef<HTMLElement>;
   @ViewChildren('vidRef') vidRefs!: QueryList<ElementRef<HTMLVideoElement>>;
 
-  /** Patient Mode flag */
   isPatientMode = false;
   private patientModeListener?: (e: any) => void;
 
-  /** Display list (newest first) */
+  /** Source list (real items, newest first) */
   videos: VideoView[] = [];
 
-  /** Per-index playback progress */
+  /** Display list for infinite loop: [last, ...videos, first] */
+  displayVideos: VideoView[] = [];
+
+  /** Per-REAL-index playback progress */
   progress: Array<{ current: number; duration: number }> = [];
 
-  /** Inline edit state */
-  editingIndex: number | null = null;
+  /** Inline edit */
+  editingIndex: number | null = null;   // REAL index
   editLabel = '';
 
+  /** Title expand/collapse (Patient Mode only) — uses DISPLAY index */
+  private expandedTitleIndex: number | null = null;
+
+  /** Scroll helpers */
+  private cancelPressed = false;
+  private scrollEndTimer: any = null;
+  private isJumping = false;
+  private currentDisplayIndex = 0;
+
   constructor(
-    private plt: Platform,
+    private _plt: Platform,
     private cdr: ChangeDetectorRef,
-    private zone: NgZone,                              // <-- NEW
+    private zone: NgZone,
     private actionSheetCtrl: ActionSheetController,
     private alertCtrl: AlertController,
   ) {}
@@ -65,27 +73,36 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
   /* ---------- Lifecycle ---------- */
 
   async ngOnInit() {
-    this.syncPatientMode();                            // <-- NEW: read on init
-    // listen for changes from HomePage.togglePatientMode()
+    this.syncPatientMode();
     this.patientModeListener = (e: any) => {
-      // Ensure we update inside Angular so change detection runs
-      this.zone.run(() => {                            // <-- NEW: wrap in zone
+      this.zone.run(() => {
         this.isPatientMode = !!e?.detail;
         this.cdr.detectChanges();
       });
     };
     window.addEventListener('patientMode-changed', this.patientModeListener);
-
     await this.restoreFromStorage();
+    this.rebuildDisplay();
+    this.prepareProgress();
   }
 
   ngAfterViewInit(): void {
-    this.progress = this.videos.map(() => ({ current: 0, duration: 0 }));
-    this.vidRefs.forEach((ref) => (ref.nativeElement.muted = true));
+    // Ensure each <video> loops and autoresumes
+    this.vidRefs.forEach(ref => {
+      const v = ref.nativeElement;
+      v.muted = true;
+      v.loop = true;
+      v.addEventListener('ended', () => { v.currentTime = 0; v.play().catch(() => {}); });
+    });
+
+    // Start at first REAL item (display index 1) when looping is active
+    setTimeout(() => {
+      const startDisplay = this.videos.length > 1 ? 1 : 0;
+      this.jumpToPage(startDisplay);
+    }, 0);
   }
 
-  /** Ionic fires this whenever the view is about to enter and become active */
-  ionViewWillEnter() {                                // <-- NEW: re-sync every time page becomes visible
+  ionViewWillEnter() {
     this.syncPatientMode();
     this.cdr.detectChanges();
   }
@@ -96,9 +113,81 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  /** Read patient mode from localStorage */
-  private syncPatientMode() {                         // <-- NEW helper
+  private syncPatientMode() {
     this.isPatientMode = localStorage.getItem('patientMode') === 'true';
+  }
+
+  /* ---------- Infinite display helpers ---------- */
+
+  private rebuildDisplay() {
+    if (this.videos.length <= 1) {
+      this.displayVideos = this.videos.slice();
+    } else {
+      const first = this.videos[0];
+      const last = this.videos[this.videos.length - 1];
+      this.displayVideos = [last, ...this.videos, first];
+    }
+    this.cdr.detectChanges();
+  }
+
+  /** Map DISPLAY index -> REAL index in `videos` */
+  realIndex(displayIndex: number): number {
+    const n = this.videos.length;
+    if (n <= 1) return Math.max(0, Math.min(displayIndex, n - 1));
+    if (displayIndex === 0) return n - 1;       // head clone = last real
+    if (displayIndex === n + 1) return 0;       // tail clone = first real
+    return displayIndex - 1;                    // middle = shift by -1
+  }
+
+  private reelsHeight(): number {
+    return this.reelsEl?.nativeElement.clientHeight || 0;
+  }
+
+  onReelsScroll() {
+    if (this.isJumping) return;
+    if (this.scrollEndTimer) clearTimeout(this.scrollEndTimer);
+    // snap settle debounce
+    this.scrollEndTimer = setTimeout(() => this.onScrollSettled(), 120);
+  }
+
+  private onScrollSettled() {
+    const el = this.reelsEl?.nativeElement;
+    if (!el) return;
+    const h = this.reelsHeight();
+    if (h <= 0) return;
+
+    // which "page" are we closest to?
+    const page = Math.round(el.scrollTop / h);
+    const n = this.videos.length;
+
+    if (n > 1) {
+      // If we landed on a clone, instantly jump to the matching real page
+      if (page === 0) { this.jumpToPage(n); return; }       // head clone -> last real
+      if (page === n + 1) { this.jumpToPage(1); return; }   // tail clone -> first real
+    }
+
+    this.currentDisplayIndex = page;
+    this.autoplayVisible(page);
+  }
+
+  private jumpToPage(page: number) {
+    const el = this.reelsEl?.nativeElement;
+    const h = this.reelsHeight();
+    if (!el || h <= 0) return;
+    this.isJumping = true;
+    el.scrollTo({ top: page * h, behavior: 'auto' });
+    this.currentDisplayIndex = page;
+    this.autoplayVisible(page);
+    // allow scroll handler again on next frame
+    setTimeout(() => { this.isJumping = false; }, 0);
+  }
+
+  private autoplayVisible(displayIndex: number) {
+    this.vidRefs?.forEach((ref, i) => {
+      const v = ref.nativeElement;
+      if (i === displayIndex) v.play().catch(() => {});
+      else v.pause();
+    });
   }
 
   /* ---------- Add flow ---------- */
@@ -109,14 +198,25 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
       header: 'Add Video',
       buttons: [
         { text: 'Record with Camera', icon: 'camera', handler: () => this.cameraInput?.nativeElement.click() },
-        { text: 'Pick from Files', icon: 'folder-open', handler: () => this.galleryInput?.nativeElement.click() },
+        { text: 'Pick from Files',   icon: 'folder-open', handler: () => this.galleryInput?.nativeElement.click() },
         { text: 'Cancel', role: 'cancel', icon: 'close' },
       ],
     });
     await sheet.present();
   }
 
-  async onFilePicked(event: Event, source: 'camera' | 'gallery') {
+  onCancelMouseDown() { this.cancelPressed = true; }
+
+  onInputBlur(realIdx: number) {
+    if (this.cancelPressed) {
+      this.cancelPressed = false;
+      this.cancelEdit();
+      return;
+    }
+    this.saveEdit(realIdx);
+  }
+
+  async onFilePicked(event: Event, _source: 'camera' | 'gallery') {
     const input = event.target as HTMLInputElement;
     if (!input.files || !input.files.length) return;
 
@@ -128,18 +228,13 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
 
     // Newest first
     this.videos.unshift(saved);
-    this.progress.unshift({ current: 0, duration: 0 });
+    this.prepareProgress();
+    this.rebuildDisplay();
 
     this.cdr.detectChanges();
 
-    this.reelsEl?.nativeElement?.scrollTo({ top: 0, behavior: 'smooth' });
-    setTimeout(() => {
-      const firstVideo = this.getVideo(0);
-      if (firstVideo) {
-        firstVideo.muted = true;
-        firstVideo.play().catch(() => {});
-      }
-    }, 0);
+    // jump to the (new) first real item
+    setTimeout(() => this.jumpToPage(this.videos.length > 1 ? 1 : 0), 0);
 
     input.value = '';
     await this.persistMetadata();
@@ -147,10 +242,11 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
 
   /* ---------- Inline title editing ---------- */
 
-  startEdit(i: number) {
+  startEdit(displayIdx: number) {
     if (this.isPatientMode) return;
-    this.editingIndex = i;
-    this.editLabel = (this.videos[i].label || '').trim();
+    const ri = this.realIndex(displayIdx);
+    this.editingIndex = ri;
+    this.editLabel = (this.videos[ri].label || '').trim();
   }
 
   onEditLabelInput(ev: any) {
@@ -158,10 +254,10 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
     this.editLabel = val;
   }
 
-  async saveEdit(i: number) {
-    if (this.editingIndex !== i) return;
+  async saveEdit(realIdx: number) {
+    if (this.editingIndex !== realIdx) return;
     const newLabel = (this.editLabel || '').trim();
-    this.videos[i].label = newLabel || undefined;
+    this.videos[realIdx].label = newLabel || undefined;
     this.editingIndex = null;
     this.editLabel = '';
     await this.persistMetadata();
@@ -173,11 +269,26 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
     this.editLabel = '';
   }
 
+  /* ---------- Title expand/collapse (TikTok-like) ---------- */
+
+  isTitleExpanded(displayIdx: number): boolean {
+    return this.expandedTitleIndex === displayIdx;
+  }
+
+  onTitleTap(displayIdx: number) {
+    if (!this.isPatientMode) {
+      this.startEdit(displayIdx);
+      return;
+    }
+    this.expandedTitleIndex = (this.expandedTitleIndex === displayIdx) ? null : displayIdx;
+  }
+
   /* ---------- Delete video (file + metadata) ---------- */
 
-  async deleteVideo(i: number) {
+  async deleteVideo(displayIdx: number) {
     if (this.isPatientMode) return;
-    const item = this.videos[i];
+    const ri = this.realIndex(displayIdx);
+    const item = this.videos[ri];
     if (!item) return;
 
     const confirm = await this.alertCtrl.create({
@@ -193,53 +304,62 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
     const res = await confirm.onDidDismiss();
     if (res.role !== 'destructive') return;
 
-    try {
-      await Filesystem.deleteFile({ path: item.path, directory: Directory.Data });
-    } catch {}
+    try { await Filesystem.deleteFile({ path: item.path, directory: Directory.Data }); } catch {}
 
-    this.videos.splice(i, 1);
-    this.progress.splice(i, 1);
+    this.videos.splice(ri, 1);
+    this.prepareProgress();
+    this.rebuildDisplay();
+
+    if (this.expandedTitleIndex === displayIdx) this.expandedTitleIndex = null;
 
     await this.persistMetadata();
     this.cdr.detectChanges();
+
+    // Keep scroll stable
+    setTimeout(() => this.jumpToPage(this.videos.length > 1 ? 1 : 0), 0);
   }
 
   /* ---------- Video controls ---------- */
 
-  onLoadedMeta(i: number) {
-    const v = this.getVideo(i);
+  onLoadedMeta(displayIdx: number) {
+    const v = this.getVideo(displayIdx);
     if (!v) return;
     const dur = isFinite(v.duration) ? v.duration : 0;
-    this.ensureProgressIndex(i);
-    this.progress[i].duration = dur > 0 ? dur : 0;
+    const ri = this.realIndex(displayIdx);
+    this.ensureProgressIndex(ri);
+    this.progress[ri].duration = dur > 0 ? dur : 0;
   }
 
-  onTimeUpdate(i: number) {
-    const v = this.getVideo(i);
+  onTimeUpdate(displayIdx: number) {
+    const v = this.getVideo(displayIdx);
     if (!v) return;
-    this.ensureProgressIndex(i);
-    this.progress[i].current = v.currentTime || 0;
-    if (!this.progress[i].duration && isFinite(v.duration)) {
-      this.progress[i].duration = v.duration || 0;
+    const ri = this.realIndex(displayIdx);
+    this.ensureProgressIndex(ri);
+    this.progress[ri].current = v.currentTime || 0;
+    if (!this.progress[ri].duration && isFinite(v.duration)) {
+      this.progress[ri].duration = v.duration || 0;
     }
   }
 
-  onSeek(ev: CustomEvent, i: number) {
+  onSeek(ev: CustomEvent, displayIdx: number) {
     const value = (ev.detail as any).value ?? 0;
-    const v = this.getVideo(i);
+    const v = this.getVideo(displayIdx);
     if (!v) return;
     v.currentTime = Number(value) || 0;
+    const ri = this.realIndex(displayIdx);
+    this.ensureProgressIndex(ri);
+    this.progress[ri].current = v.currentTime;
   }
 
-  onVideoTap(i: number) {
-    const v = this.getVideo(i);
+  onVideoTap(displayIdx: number) {
+    const v = this.getVideo(displayIdx);
     if (!v) return;
     if (v.paused) v.play().catch(() => {});
     else v.pause();
   }
 
-  isPlaying(i: number): boolean {
-    const v = this.getVideo(i);
+  isPlaying(displayIdx: number): boolean {
+    const v = this.getVideo(displayIdx);
     return !!v && !v.paused && !v.ended && v.currentTime > 0;
   }
 
@@ -252,6 +372,10 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
 
   /* ---------- Storage helpers ---------- */
 
+  private prepareProgress() {
+    this.progress = this.videos.map(() => ({ current: 0, duration: 0 }));
+  }
+
   private async persistMetadata() {
     const toSave: VideoMeta[] = this.videos.map(({ id, path, label, createdAt, poster }) => ({
       id, path, label, createdAt, poster,
@@ -261,41 +385,27 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
 
   private async restoreFromStorage() {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      this.videos = [];
-      return;
-    }
     let metas: VideoMeta[] = [];
-    try {
-      metas = JSON.parse(raw) as VideoMeta[];
-    } catch {
-      metas = [];
-    }
+    try { metas = raw ? (JSON.parse(raw) as VideoMeta[]) : []; } catch { metas = []; }
 
     const views: VideoView[] = [];
     for (const meta of metas) {
       const src = await this.pathToSrc(meta.path);
       views.push({ ...meta, src });
     }
+    // newest first
     this.videos = views.sort((a, b) => b.createdAt - a.createdAt);
   }
 
   private async saveVideoFile(file: File, label?: string): Promise<VideoView> {
     const base64 = await this.fileToBase64(file);
-
     const extMatch = file.name?.match(/\.[^.]+$/);
     const ext = extMatch ? extMatch[0] : '.mp4';
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const relPath = `videos/${id}${ext}`;
 
     await Filesystem.mkdir({ path: 'videos', directory: Directory.Data, recursive: true }).catch(() => {});
-
-    await Filesystem.writeFile({
-      path: relPath,
-      data: base64,
-      directory: Directory.Data,
-      recursive: true,
-    });
+    await Filesystem.writeFile({ path: relPath, data: base64, directory: Directory.Data, recursive: true });
 
     const src = await this.pathToSrc(relPath);
     const createdAt = Date.now();
@@ -315,22 +425,19 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
       return Capacitor.convertFileSrc ? Capacitor.convertFileSrc(uri.uri) : uri.uri;
     } else {
       const res = await Filesystem.readFile({ path: relPath, directory: Directory.Data });
-
       if (typeof res.data !== 'string') {
         const blob = res.data as Blob;
         return URL.createObjectURL(blob);
       }
-
       const b64 = res.data as string;
       const byteString = atob(b64);
       const len = byteString.length;
       const bytes = new Uint8Array(len);
       for (let i = 0; i < len; i++) bytes[i] = byteString.charCodeAt(i);
-
-      const mime = relPath.endsWith('.webm') ? 'video/webm' :
-                   relPath.endsWith('.mov')  ? 'video/quicktime' :
-                   relPath.endsWith('.mkv')  ? 'video/x-matroska' :
-                                               'video/mp4';
+      const mime = relPath.endsWith('.webm') ? 'video/webm'
+               : relPath.endsWith('.mov')  ? 'video/quicktime'
+               : relPath.endsWith('.mkv')  ? 'video/x-matroska'
+               :                               'video/mp4';
       const blob = new Blob([bytes], { type: mime });
       return URL.createObjectURL(blob);
     }
@@ -349,15 +456,13 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
-  /* ---------- Misc helpers ---------- */
-
-  private getVideo(i: number): HTMLVideoElement | null {
-    const ref = this.vidRefs?.get(i);
+  private getVideo(displayIdx: number): HTMLVideoElement | null {
+    const ref = this.vidRefs?.get(displayIdx);
     return ref?.nativeElement ?? null;
   }
 
-  private ensureProgressIndex(i: number) {
-    if (!this.progress[i]) this.progress[i] = { current: 0, duration: 0 };
+  private ensureProgressIndex(realIdx: number) {
+    if (!this.progress[realIdx]) this.progress[realIdx] = { current: 0, duration: 0 };
   }
 
   private async promptForName(header: string, value: string): Promise<string | null> {

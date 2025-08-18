@@ -21,6 +21,29 @@ interface GameCard {
   category: Category;
 }
 
+/* ===== Custom categories ===== */
+const CATEGORIES_KEY = 'alala_custom_categories_v1';
+const CARDS_PREFIX   = 'alala_cards_';
+
+interface CustomCategory {
+  id: string;
+  name: string;
+  description?: string;
+  emoji?: string;
+  createdAt?: number;
+}
+
+interface RawCustomCard {
+  id: string;
+  categoryId: string;
+  type: 'photo' | 'video' | 'manual';
+  src: string;
+  label?: string;
+  audio?: string | null;
+  duration?: number;
+  createdAt?: number;
+}
+
 @Component({
   selector: 'app-name-that-memory',
   templateUrl: './name-that-memory.page.html',
@@ -115,10 +138,14 @@ export class NameThatMemoryPage implements OnInit {
     const places = this.readCardsWithFallbacks('places');
     const objects = this.readCardsWithFallbacks('objects');
 
+    // ✅ add customs
+    const customs = this.loadCustomGameCards();
+
     const all: GameCard[] = [
       ...people.map(c => ({ ...c, category: 'people' as Category })),
       ...places.map(c => ({ ...c, category: 'places' as Category })),
       ...objects.map(c => ({ ...c, category: 'objects' as Category })),
+      ...customs, // ✅ merged
     ];
 
     // de-duplicate by (label,image,category)
@@ -169,6 +196,48 @@ export class NameThatMemoryPage implements OnInit {
     const label = (r.label || r.name || '').toString().trim();
     const image = (r.image ?? r.photoUrl ?? r.photo ?? r.imagePath ?? '').toString();
     return { id: r.id, label, image, category };
+  }
+
+  /* ======== Custom category helpers ======== */
+  private getAllUserCategories(): CustomCategory[] {
+    try {
+      const raw = localStorage.getItem(CATEGORIES_KEY);
+      const arr = raw ? JSON.parse(raw) as CustomCategory[] : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch { return []; }
+  }
+
+  private readCustomCards(categoryId: string): RawCustomCard[] {
+    try {
+      const raw = localStorage.getItem(`${CARDS_PREFIX}${categoryId}`);
+      return raw ? JSON.parse(raw) as RawCustomCard[] : [];
+    } catch { return []; }
+  }
+
+  /** Convert all custom photo cards into GameCard[] using the category's name */
+  private loadCustomGameCards(): GameCard[] {
+    const cats = this.getAllUserCategories();
+    if (cats.length === 0) return [];
+
+    const list: GameCard[] = [];
+    for (const cat of cats) {
+      const raw = this.readCustomCards(cat.id)
+        .filter(c => c.type === 'photo'); // show photos only for this game UI
+
+      for (const r of raw) {
+        const label = (r.label || 'Untitled').toString().trim();
+        const image = (r.src || '').toString().trim();
+        if (!label || !image) continue;
+
+        list.push({
+          id: r.id,
+          label,
+          image,
+          category: (cat.name || 'custom').toString().trim().toLowerCase()
+        });
+      }
+    }
+    return list;
   }
 
   // --------- Game flow ---------

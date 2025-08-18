@@ -53,15 +53,20 @@
   </div>
 
   <!-- Profile Header -->
-  <div class="game-header">
-    <div class="profile-bubble">
-      <img src="assets/images/profile-placeholder.png" alt="Profile" class="profile-avatar">
-      <div class="welcome-badge">
-        <h1>Welcome Back!</h1>
-        <p>Ready to explore your memories?</p>
-      </div>
+<div class="game-header">
+  <div class="profile-bubble">
+    <!-- round avatar; no CSS changes needed because ion-avatar is circular -->
+    <ion-avatar class="profile-avatar">
+      <img [src]="userPhoto || 'assets/images/profile-placeholder.png'" alt="Profile" />
+    </ion-avatar>
+
+    <div class="welcome-badge">
+      <h1>Welcome Back{{ userName ? (', ' + userName) : '!' }}</h1>
+      <p>Ready to explore your memories?</p>
     </div>
   </div>
+</div>
+
 
   <!-- Quick Progress Summary (hidden in Patient Mode) -->
   <div class="game-section" *ngIf="!isPatientMode">
@@ -103,11 +108,28 @@
   <!-- Memory Categories Section -->
   <div class="game-section">
     <div class="section-header-text">
-      <h2>🧠 Memory Categories</h2>
+      <!-- Title row with inline + button -->
+      <div class="section-title-row">
+        <h2>🧠 Memory Categories</h2>
+
+        <!-- Add Category button (hidden in Patient Mode) -->
+        <ion-button
+          *ngIf="!isPatientMode"
+          class="icon-btn add-inline"
+          fill="clear"
+          size="small"
+          (click)="onAddCategory()"
+          aria-label="Add Category"
+          title="Add Category">
+          <ion-icon name="add-circle-outline"></ion-icon>
+        </ion-button>
+      </div>
+
       <p>Explore your personal memories</p>
     </div>
 
     <div class="game-grid memory-categories">
+      <!-- Default categories -->
       <div class="game-card people-game" routerLink="/people">
         <div class="card-glow"></div>
         <div class="game-icon">👨‍👩‍👧‍👦</div>
@@ -135,6 +157,37 @@
         <div class="game-icon">🧸</div>
         <h3>Objects</h3>
         <p>Meaningful Items</p>
+        <div class="play-button">
+          <ion-icon name="play"></ion-icon>
+          View
+        </div>
+      </div>
+
+      <!-- User categories (each opens /category/:id) -->
+      <div
+        class="game-card custom-game"
+        *ngFor="let c of userCategories"
+        [routerLink]="['/category', c.id]"
+        [state]="{ categoryName: c.name }"
+        [attr.data-id]="c.id"
+        [attr.aria-label]="'Open ' + c.name + ' category'"
+        role="button"
+        tabindex="0">
+
+        <!-- TOP-RIGHT “×” delete chip (hidden in Patient Mode) -->
+        <button
+          *ngIf="!isPatientMode"
+          class="delete-chip"
+          (click)="onRemoveCategory(c, $event)"
+          title="Remove category"
+          aria-label="Remove category">
+          ×
+        </button>
+
+        <div class="card-glow"></div>
+        <div class="game-icon">{{ c.emoji || '🗂️' }}</div>
+        <h3>{{ c.name }}</h3>
+        <p>{{ c.description || 'Custom category' }}</p>
         <div class="play-button">
           <ion-icon name="play"></ion-icon>
           View

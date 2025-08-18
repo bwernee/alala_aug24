@@ -67,7 +67,8 @@ const routes: Routes = [
   {
     path: 'category-match',
     loadChildren: () => import('./pages/category-match/category-match.module').then( m => m.CategoryMatchPageModule)
-  },  {
+  },
+  {
     path: 'name-that-memory',
     loadChildren: () => import('./pages/name-that-memory/name-that-memory.module').then( m => m.NameThatMemoryPageModule)
   },
@@ -79,6 +80,8 @@ const routes: Routes = [
     path: 'video-memories',
     loadChildren: () => import('./pages/video-memories/video-memories.module').then( m => m.VideoMemoriesPageModule)
   },
+  { path: 'category/:id', loadChildren: () => import('./pages/custom-category/custom-category.module').then(m => m.CustomCategoryModule) }
+
 
 
 ];

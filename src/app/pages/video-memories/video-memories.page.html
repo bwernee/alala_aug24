@@ -22,7 +22,6 @@
 </ion-header>
 
 <ion-content class="game-home-screen" [fullscreen]="true" id="video-memories-page">
-
   <!-- Floating decor -->
   <div class="floating-elements">
     <div class="floating-emoji emoji-1">🎬</div>
@@ -45,9 +44,9 @@
     </div>
   </div>
 
-  <!-- Reels -->
-  <div class="reels-container" *ngIf="videos.length > 0" #reels>
-    <div class="reel" *ngFor="let v of videos; index as i" [attr.data-index]="i">
+  <!-- Reels (infinite / circular) -->
+  <div class="reels-container" *ngIf="videos.length > 0" #reels (scroll)="onReelsScroll()">
+    <div class="reel" *ngFor="let v of displayVideos; index as i" [attr.data-index]="i">
 
       <!-- Delete “×” (hidden in Patient Mode) -->
       <button class="delete-chip" *ngIf="!isPatientMode" (click)="deleteVideo(i)" aria-label="Delete video">×</button>
@@ -73,25 +72,11 @@
           <!-- Title row: view vs edit -->
           <div class="reel-title-row">
             <!-- VIEW MODE -->
-            <ng-container *ngIf="editingIndex !== i; else editField">
-              <div
-                class="reel-title"
-                [class.disabled]="isPatientMode"
-                (click)="!isPatientMode && startEdit(i)"
-                title="{{ isPatientMode ? '' : 'Click to edit name' }}">
-                {{ v.label || 'Video memory' }}
-              </div>
-
-              <!-- Edit button (hidden in Patient Mode) -->
-              <ion-button
-                *ngIf="!isPatientMode"
-                class="edit-title-btn"
-                fill="clear"
-                size="small"
-                (click)="startEdit(i)"
-                aria-label="Edit title">
-                <ion-icon name="create-outline"></ion-icon>
-              </ion-button>
+            <ng-container *ngIf="editingIndex !== realIndex(i); else editField">
+              <div class="reel-title"
+                   [class.expanded]="isTitleExpanded(i)"
+                   (click)="onTitleTap(i)"
+                   title="Tap to {{ isTitleExpanded(i) ? 'collapse' : 'expand' }}">{{ (videos[realIndex(i)]?.label || 'Video memory') }}</div><ion-button *ngIf="!isPatientMode" class="edit-title-btn" fill="clear" size="small" (click)="startEdit(i)" aria-label="Edit title"><ion-icon name="create-outline"></ion-icon></ion-button>
             </ng-container>
 
             <!-- EDIT MODE -->
@@ -101,25 +86,25 @@
                 [value]="editLabel"
                 [autofocus]="true"
                 (ionInput)="onEditLabelInput($event)"
-                (keydown.enter)="saveEdit(i)"
-                (ionBlur)="saveEdit(i)"
-                placeholder="Enter name">
+                (keydown.enter)="saveEdit(realIndex(i))"
+                (keydown.escape)="cancelEdit()"
+                (ionBlur)="onInputBlur(realIndex(i))">
               </ion-input>
-
-              <ion-button fill="clear" size="small" (click)="saveEdit(i)" aria-label="Save title">
+              <ion-button fill="clear" size="small" (click)="saveEdit(realIndex(i))" aria-label="Save title">
                 <ion-icon name="checkmark-outline"></ion-icon>
               </ion-button>
-              <ion-button fill="clear" size="small" (click)="cancelEdit()" aria-label="Cancel edit">
+              <!-- cancel must run before blur -->
+              <ion-button fill="clear" size="small" (mousedown)="onCancelMouseDown()" (click)="cancelEdit()" aria-label="Cancel edit">
                 <ion-icon name="close-outline"></ion-icon>
               </ion-button>
             </ng-template>
           </div>
 
-          <div class="reel-time">{{ v.createdAt | date:'mediumDate' }}</div>
+          <div class="reel-time">{{ videos[realIndex(i)]?.createdAt | date:'mediumDate' }}</div>
         </div>
       </div>
 
-      <!-- Bottom controls: NOW visible in Patient Mode too -->
+      <!-- Bottom controls -->
       <div class="reel-controls">
         <!-- Play / Pause -->
         <ion-button
@@ -130,19 +115,19 @@
           <ion-icon [name]="isPlaying(i) ? 'pause' : 'play'"></ion-icon>
         </ion-button>
 
-        <!-- Slider -->
+        <!-- Slider (bind to REAL index progress) -->
         <ion-range
           class="reel-range"
-          [value]="progress[i]?.current ?? 0"
-          [max]="progress[i]?.duration ?? 0"
+          [value]="progress[realIndex(i)]?.current ?? 0"
+          [max]="progress[realIndex(i)]?.duration ?? 0"
           (ionChange)="onSeek($event, i)"
-          [disabled]="!(progress[i] && progress[i].duration > 0)">
+          [disabled]="!(progress[realIndex(i)] && progress[realIndex(i)].duration > 0)">
         </ion-range>
 
         <!-- Time -->
         <div class="time-readout">
-          {{ formatTime(progress[i]?.current || 0) }} /
-          {{ formatTime(progress[i]?.duration || 0) }}
+          {{ formatTime(progress[realIndex(i)]?.current || 0) }} /
+          {{ formatTime(progress[realIndex(i)]?.duration || 0) }}
         </div>
       </div>
     </div>

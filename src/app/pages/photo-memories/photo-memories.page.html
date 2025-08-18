@@ -63,7 +63,8 @@
     fill="solid"
     color="light"
     class="play-btn big-round"
-    (click)="togglePlay()">
+    (click)="togglePlay()"
+    [disabled]="!card?.audio">
     <ion-icon [name]="isPlaying ? 'pause' : 'play'"></ion-icon>
   </ion-button>
 </div>

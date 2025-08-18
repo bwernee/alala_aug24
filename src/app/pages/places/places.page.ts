@@ -1,5 +1,7 @@
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { Router } from '@angular/router';
+import { AlertController } from '@ionic/angular';
+
 
 interface PlaceCard {
   id?: string;
@@ -36,7 +38,8 @@ export class PlacesPage implements OnInit, OnDestroy {
     this.isPatientMode = !!e?.detail;
   };
 
-  constructor(private router: Router) {}
+  constructor(private router: Router, private alertCtrl: AlertController) {}
+
 
   ngOnInit() {
     this.loadPatientMode();
@@ -213,21 +216,37 @@ export class PlacesPage implements OnInit, OnDestroy {
     this.router.navigate(['/add-flashcard']);
   }
 
-  deleteCurrentCard() {
-    if (!this.currentCard) return;
-    const idx = this.currentIndex;
-    const list = this.getCards();
-    list.splice(idx, 1);
-    this.saveCards(list);
-    this.placeCards = list;
+  async deleteCurrentCard() {
+  if (!this.currentCard) return;
 
-    if (this.placeCards.length > 0) {
-      this.setCard(Math.min(idx, this.placeCards.length - 1));
-    } else {
-      this.currentCard = null;
-      this.stopAudio();
-    }
-  }
+  const alert = await this.alertCtrl.create({
+    header: 'Delete Place',
+    message: `Remove “${this.currentCard.label || 'this place'}”?`,
+    buttons: [
+      { text: 'Cancel', role: 'cancel' },
+      {
+        text: 'Delete',
+        role: 'destructive',
+        handler: () => {
+          const idx = this.currentIndex;
+          const list = this.getCards();
+          list.splice(idx, 1);
+          this.saveCards(list);
+          this.placeCards = list;
+
+          if (this.placeCards.length > 0) {
+            this.setCard(Math.min(idx, this.placeCards.length - 1));
+          } else {
+            this.currentCard = null;
+            this.stopAudio();
+          }
+        }
+      }
+    ]
+  });
+
+  await alert.present();
+}
 
   // ===== Persist session stats =====
   private persistSessionHistory() {

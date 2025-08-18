@@ -1,6 +1,20 @@
-import { Component, ViewChild, ElementRef, ChangeDetectorRef } from '@angular/core';
+import { Component, ViewChild, ElementRef, ChangeDetectorRef, OnInit } from '@angular/core';
 import { Platform, ModalController, NavController } from '@ionic/angular';
+import { ActivatedRoute, Router } from '@angular/router';
 import { MediaService } from '../services/media.service';
+
+type UUID = string;
+
+interface UserCategory {
+  id: UUID;
+  name: string;
+  description?: string;
+  emoji?: string;
+  createdAt: number;
+}
+
+const CATEGORIES_KEY = 'alala_custom_categories_v1';
+const CARDS_PREFIX   = 'alala_cards_';
 
 @Component({
   selector: 'app-add-flashcard',
@@ -8,11 +22,22 @@ import { MediaService } from '../services/media.service';
   styleUrls: ['./add-flashcard.page.scss'],
   standalone: false,
 })
-export class AddFlashcardPage {
+export class AddFlashcardPage implements OnInit {
   name = '';
   image: string | null = null;
   audio: string | null = null;
+
+  // Built-in category (default)
   category: 'people' | 'objects' | 'places' = 'people';
+
+  // Target selection
+  activeTarget: 'builtin' | 'custom' = 'builtin';
+  customCategories: UserCategory[] = [];
+  selectedCustomCategoryId: string | null = null;
+
+  // From navigation (pre-select a custom target)
+  defaultCategoryId: string | null = null;
+  defaultCategoryName: string | null = null;
 
   isRecording = false;
   recordingTime = '00:00';
@@ -31,34 +56,89 @@ export class AddFlashcardPage {
     private platform: Platform,
     private modalCtrl: ModalController,
     private nav: NavController,
-    public mediaService: MediaService,
-    private cdr: ChangeDetectorRef
+    public  mediaService: MediaService,
+    private cdr: ChangeDetectorRef,
+    private router: Router,
+    private route: ActivatedRoute
   ) {}
 
-  /* ---------- modal ---------- */
-  // Add this to AddFlashcardPage
-// AddFlashcardPage
-private async safeDismiss(result?: any): Promise<void> {
-  try {
-    const top = await this.modalCtrl.getTop();
-    if (top) {
-      await top.dismiss(result);
-    } else {
+  ngOnInit() {
+    // Read defaultCategoryId from state or query param
+    const st = (this.router.getCurrentNavigation()?.extras?.state || {}) as any;
+    const stateId: string | undefined = st.defaultCategoryId;
+    const stateName: string | undefined = st.defaultCategoryName;
+    const qpId = this.route.snapshot.queryParamMap.get('defaultCategoryId') || undefined;
+
+    this.defaultCategoryId = (stateId || qpId || null);
+    this.defaultCategoryName = stateName || null;
+
+    // Load user's custom categories
+    this.customCategories = this.getAllCategories();
+
+    // If we were launched from a specific custom category, preselect custom
+    if (this.defaultCategoryId && this.customCategories.some(c => c.id === this.defaultCategoryId)) {
+      this.activeTarget = 'custom';
+      this.selectedCustomCategoryId = this.defaultCategoryId;
+    }
+  }
+
+  /* ---------- Modal ---------- */
+  private async safeDismiss(result?: any): Promise<void> {
+    try {
+      const top = await this.modalCtrl.getTop();
+      if (top) {
+        await top.dismiss(result);
+      } else {
+        this.nav.back();
+      }
+    } catch {
       this.nav.back();
     }
-  } catch {
-    this.nav.back();
   }
-}
+  public closeModal(result?: any): Promise<void> {
+    return this.safeDismiss(result);
+  }
 
-// ✅ allow passing a result
-public closeModal(result?: any): Promise<void> {
-  return this.safeDismiss(result);
-}
+  /* ---------- Storage helpers for custom categories ---------- */
+  private getAllCategories(): UserCategory[] {
+    try {
+      const raw = localStorage.getItem(CATEGORIES_KEY);
+      return raw ? (JSON.parse(raw) as UserCategory[]) : [];
+    } catch {
+      return [];
+    }
+  }
 
+  private cardsKeyFor(id: string): string {
+    return `${CARDS_PREFIX}${id}`;
+  }
 
+  /* ---------- Target switching ---------- */
+  selectTarget(t: 'builtin' | 'custom') {
+    this.activeTarget = t;
+    if (t === 'builtin') {
+      // going back to built-in: keep previous built-in segment, clear custom selection
+      this.selectedCustomCategoryId = null;
+    } else {
+      // going to custom: if none selected yet but we have categories, pick first
+      if (!this.selectedCustomCategoryId && this.customCategories.length > 0) {
+        this.selectedCustomCategoryId = this.customCategories[0].id;
+      }
+    }
+  }
 
-  /* ---------- image ---------- */
+  selectCustomCategory(id: string) {
+    this.activeTarget = 'custom';
+    this.selectedCustomCategoryId = id;
+  }
+
+  clearCustomSelection() {
+    // When user touches built-in segment, switch to built-in target automatically
+    if (this.activeTarget !== 'builtin') this.activeTarget = 'builtin';
+    this.selectedCustomCategoryId = null;
+  }
+
+  /* ---------- Image ---------- */
   async takePhoto() {
     try { this.image = await this.mediaService.takePhoto(); }
     catch (e) { console.error(e); alert('Failed to take a photo.'); }
@@ -68,19 +148,19 @@ public closeModal(result?: any): Promise<void> {
     catch (e) { console.error(e); alert('Failed to select image.'); }
   }
 
-  /* ---------- audio: file ---------- */
+  /* ---------- Audio: file ---------- */
   async selectAudio() {
     try {
       const asset = await this.mediaService.pickAudioFile();
       this.audio = asset.url;
-      await this.updateAccurateDuration(this.audio);   // <— sets this.audioDuration precisely
+      await this.updateAccurateDuration(this.audio);
     } catch (err) {
       console.error('Audio selection failed', err);
       alert('Audio selection failed or was cancelled.');
     }
   }
 
-  /* ---------- audio: record ---------- */
+  /* ---------- Audio: record ---------- */
   async recordAudio() {
     if (this.isRecording) {
       try {
@@ -93,18 +173,16 @@ public closeModal(result?: any): Promise<void> {
         this.audio = url;
 
         const measured = (stopAt - this.recordingStartTime) / 1000;
-        await this.updateAccurateDuration(this.audio, measured); // <— sets this.audioDuration
+        await this.updateAccurateDuration(this.audio, measured);
       } catch (e) {
-        // ...unchanged...
+        console.error(e);
       }
       return;
     }
-    // start branch unchanged except we start timer AFTER recordAudio resolves
     try {
-      await this.mediaService.recordAudio(); // waits until it actually starts
+      await this.mediaService.recordAudio();
       this.isRecording = true;
       this.recordingStartTime = Date.now();
-      // reset UI...
       this.recordingInterval = setInterval(() => {
         const elapsed = Math.floor((Date.now() - this.recordingStartTime) / 1000);
         const mm = Math.floor(elapsed / 60).toString().padStart(2, '0');
@@ -112,7 +190,7 @@ public closeModal(result?: any): Promise<void> {
         this.recordingTime = `${mm}:${ss}`;
       }, 250);
     } catch (e) {
-      // ...unchanged...
+      console.error(e);
     }
   }
 
@@ -124,7 +202,7 @@ public closeModal(result?: any): Promise<void> {
     this.recordAudio();
   }
 
-  /* ---------- player ---------- */
+  /* ---------- Player ---------- */
   togglePlayback() {
     if (!this.audioPlayer) return;
     const el = this.audioPlayer.nativeElement;
@@ -144,7 +222,6 @@ public closeModal(result?: any): Promise<void> {
     if (isFinite(t)) this.audioPlayer.nativeElement.currentTime = t;
   }
   onAudioLoaded() {
-    // we rely on accurate decoder-based duration; keep this as soft fallback only
     const d = this.audioPlayer?.nativeElement?.duration ?? 0;
     if (isFinite(d) && d > 0) { this.audioDuration = d; this.cdr.markForCheck(); }
   }
@@ -174,14 +251,12 @@ public closeModal(result?: any): Promise<void> {
     return `${m}:${s.toString().padStart(2, '0')}`;
   }
 
-  /* ---------- accurate duration (no muting) ---------- */
+  /* ---------- Accurate duration ---------- */
   private async updateAccurateDuration(url: string, measuredSeconds?: number) {
-    // WebAudio decode preferred
     const decoded = await this.tryDecodeDuration(url);
     if (decoded && isFinite(decoded) && decoded > 0) {
       this.audioDuration = decoded;
     } else {
-      // fallback WITHOUT touching the live player
       const meta = await this.computeDetachedDuration(url);
       this.audioDuration = meta ?? 0;
     }
@@ -191,7 +266,7 @@ public closeModal(result?: any): Promise<void> {
       }
     }
   }
-  
+
   private async tryDecodeDuration(url: string): Promise<number | null> {
     try {
       const res = await fetch(url);
@@ -219,20 +294,16 @@ public closeModal(result?: any): Promise<void> {
     }
   }
 
-  // Get duration without touching the live <audio> element (prevents 00:01 mute)
   private async computeDetachedDuration(url: string): Promise<number | null> {
     return new Promise<number | null>((resolve) => {
       const el = new Audio();
       el.preload = 'metadata';
       el.src = url;
-
       const cleanup = () => { el.src = ''; };
-
       el.onloadedmetadata = () => {
         if (isFinite(el.duration) && el.duration > 0) {
           const d = el.duration; cleanup(); resolve(d);
         } else {
-          // last resort: force-seek on the detached element only
           el.onseeked = () => {
             const d = isFinite(el.duration) ? el.duration : 0;
             cleanup(); resolve(d || null);
@@ -245,30 +316,64 @@ public closeModal(result?: any): Promise<void> {
     });
   }
 
-  /* ---------- save ---------- */
+  /* ---------- Save ---------- */
   async saveFlashcard() {
     if (this.isSaving) return;
     if (!this.name || !this.image) {
       alert('Please enter a name and select a photo.');
       return;
     }
+    // If saving into custom, ensure we have a category
+    if (this.activeTarget === 'custom' && !this.selectedCustomCategoryId) {
+      alert('Please choose one of your categories.');
+      return;
+    }
+
     this.isSaving = true;
 
     const newCard = {
       label: this.name,
       image: this.image,
       audio: this.audio || null,
-      duration: this.audio ? this.audioDuration : 0   // <— store precise duration
+      duration: this.audio ? this.audioDuration : 0
     };
 
-    const storageKey = `${this.category}Cards`;
     try {
-      const existing = JSON.parse(localStorage.getItem(storageKey) || '[]');
-      existing.push(newCard);
-      localStorage.setItem(storageKey, JSON.stringify(existing));
-      await this.closeModal({ card: newCard, category: this.category });
-    } catch (e: any) {
-      // ...unchanged...
+      if (this.activeTarget === 'builtin') {
+        // Save ONLY to built-in category
+        const storageKey = `${this.category}Cards`;
+        const existing = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        existing.push(newCard);
+        localStorage.setItem(storageKey, JSON.stringify(existing));
+      } else {
+        // Save ONLY to the selected custom category
+        const targetId = this.selectedCustomCategoryId as string;
+        const key = this.cardsKeyFor(targetId);
+        const now = Date.now();
+        const existingCustom = JSON.parse(localStorage.getItem(key) || '[]');
+        const customCard = {
+          id: `${now.toString(36)}_${Math.random().toString(36).slice(2,8)}`,
+          categoryId: targetId,
+          type: 'photo' as const,
+          src: this.image,               // dataURL from MediaService
+          label: this.name,
+          audio: this.audio || null,     // ✅ include audio if present
+          duration: this.audio ? this.audioDuration : 0, // ✅ include duration
+          createdAt: now
+        };
+        existingCustom.push(customCard);
+        localStorage.setItem(key, JSON.stringify(existingCustom));
+              }
+
+      // Close or go back
+      await this.closeModal({
+        card: newCard,
+        category: this.activeTarget === 'builtin' ? this.category : 'custom',
+        customCategoryId: this.selectedCustomCategoryId || null
+      });
+    } catch (e) {
+      console.error(e);
+      alert('Failed to save. Please try again.');
     } finally {
       this.isSaving = false;
     }

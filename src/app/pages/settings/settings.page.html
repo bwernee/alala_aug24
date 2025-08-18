@@ -26,13 +26,122 @@
   <div class="settings-container">
     <!-- Profile Card -->
     <div class="glass-card profile-card">
-      <div class="profile-header">
-        <ion-icon name="person-circle-outline" class="profile-icon"></ion-icon>
-        <div class="profile-info">
-          <h2>{{ userData.name || 'User' }}</h2>
-          <p>{{ userData.email || 'No email' }}</p>
+      <div class="profile-header" style="align-items:center;">
+        <!-- Gradient ring wrapper to match Home avatar border (no SCSS changes) -->
+        <div
+          (click)="openPhotoSheet()"
+          title="Change profile picture"
+          aria-label="Change profile picture"
+          style="
+            width:78px;height:78px;border-radius:50%;padding:3px;cursor:pointer;
+            background:linear-gradient(135deg,#667eea 0%,#764ba2 50%,#f093fb 100%);
+            box-shadow:0 8px 22px rgba(0,0,0,.25);flex:0 0 auto;display:flex;align-items:center;justify-content:center;">
+          <ion-avatar
+            class="profile-icon"
+            style="width:72px;height:72px;border-radius:50%;overflow:hidden;background:#ffffff;">
+            <img
+              [src]="userData.photo || 'assets/images/profile-placeholder.png'"
+              alt="Profile"
+              style="width:100%;height:100%;object-fit:cover;display:block;" />
+          </ion-avatar>
+        </div>
+
+        <div class="profile-info" style="width:100%; margin-left:12px;">
+          <!-- NAME row -->
+          <div class="field-row" style="display:flex; align-items:center; gap:6px; font-size:20px; margin-top:8px;">
+            <!-- VIEW -->
+            <ng-container *ngIf="!isEditingName; else nameEdit">
+              <div
+                style="flex:1; min-width:0; font-weight:800; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;"
+                (click)="beginNameEdit()"
+                role="button"
+                tabindex="0"
+                aria-label="Edit name"
+                title="Tap to edit name">
+                {{ userData.name || 'Tap to add your name' }}
+              </div>
+              <ion-button fill="clear" size="small" (click)="beginNameEdit()" aria-label="Edit name">
+                <ion-icon name="create-outline"></ion-icon>
+              </ion-button>
+            </ng-container>
+
+            <!-- EDIT -->
+            <ng-template #nameEdit>
+              <div style="flex:1; min-width:0;">
+                <ion-input
+                  [(ngModel)]="nameDraft"
+                  name="nameDraft"
+                  placeholder="Enter name"
+                  [autofocus]="true"
+                  (keydown.enter)="saveName()"
+                  (keydown.escape)="cancelNameEdit()">
+                </ion-input>
+              </div>
+              <ion-button fill="clear" size="small" (click)="saveName()" aria-label="Save name">
+                <ion-icon name="checkmark-outline"></ion-icon>
+              </ion-button>
+              <ion-button fill="clear" size="small" (click)="cancelNameEdit()" aria-label="Cancel name edit">
+                <ion-icon name="close-outline"></ion-icon>
+              </ion-button>
+            </ng-template>
+          </div>
+
+          <!-- EMAIL row -->
+          <div class="field-row" style="display:flex; align-items:center; gap:6px; margin-top:-8px;">
+            <!-- VIEW -->
+            <ng-container *ngIf="!isEditingEmail; else emailEdit">
+              <div
+                style="flex:1; min-width:0; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;"
+                (click)="beginEmailEdit()"
+                role="button"
+                tabindex="0"
+                aria-label="Edit email"
+                title="Tap to edit email">
+                {{ userData.email || 'Tap to add your email' }}
+              </div>
+              <ion-button fill="clear" size="small" (click)="beginEmailEdit()" aria-label="Edit email">
+                <ion-icon name="create-outline"></ion-icon>
+              </ion-button>
+            </ng-container>
+
+            <!-- EDIT -->
+            <ng-template #emailEdit>
+              <div style="flex:1; min-width:0;">
+                <ion-input
+                  [(ngModel)]="emailDraft"
+                  name="emailDraft"
+                  type="email"
+                  placeholder="Enter email"
+                  [autofocus]="true"
+                  (keydown.enter)="saveEmail()"
+                  (keydown.escape)="cancelEmailEdit()">
+                </ion-input>
+              </div>
+              <ion-button fill="clear" size="small" (click)="saveEmail()" aria-label="Save email">
+                <ion-icon name="checkmark-outline"></ion-icon>
+              </ion-button>
+              <ion-button fill="clear" size="small" (click)="cancelEmailEdit()" aria-label="Cancel email edit">
+                <ion-icon name="close-outline"></ion-icon>
+              </ion-button>
+            </ng-template>
+          </div>
         </div>
       </div>
+
+      <!-- Hidden inputs for camera/gallery -->
+      <input
+        #cameraInput
+        type="file"
+        accept="image/*"
+        capture="environment"
+        (change)="onPhotoPicked($event, 'camera')"
+        style="display:none" />
+      <input
+        #galleryInput
+        type="file"
+        accept="image/*"
+        (change)="onPhotoPicked($event, 'gallery')"
+        style="display:none" />
     </div>
 
     <!-- Caregiver Password (Patient Mode) -->
@@ -61,9 +170,9 @@
             [(ngModel)]="form.currentPin"
             name="currentPin"
             placeholder="Enter current password"
-            required
-          ></ion-input>
-          <ion-button fill="clear" slot="end" size="small" (click)="showCurrent = !showCurrent" type="button">
+            required>
+          </ion-input>
+          <ion-button fill="clear" slot="end" size="small" type="button" (click)="showCurrent = !showCurrent">
             <ion-icon [name]="showCurrent ? 'eye-off-outline' : 'eye-outline'"></ion-icon>
           </ion-button>
         </ion-item>
@@ -77,9 +186,9 @@
             placeholder="Enter new password (4–32 characters)"
             minlength="4"
             maxlength="32"
-            required
-          ></ion-input>
-          <ion-button fill="clear" slot="end" size="small" (click)="showNew = !showNew" type="button">
+            required>
+          </ion-input>
+          <ion-button fill="clear" slot="end" size="small" type="button" (click)="showNew = !showNew">
             <ion-icon [name]="showNew ? 'eye-off-outline' : 'eye-outline'"></ion-icon>
           </ion-button>
         </ion-item>
@@ -93,9 +202,9 @@
             placeholder="Re-enter new password"
             minlength="4"
             maxlength="32"
-            required
-          ></ion-input>
-          <ion-button fill="clear" slot="end" size="small" (click)="showConfirm = !showConfirm" type="button">
+            required>
+          </ion-input>
+          <ion-button fill="clear" slot="end" size="small" type="button" (click)="showConfirm = !showConfirm">
             <ion-icon [name]="showConfirm ? 'eye-off-outline' : 'eye-outline'"></ion-icon>
           </ion-button>
         </ion-item>
@@ -113,8 +222,7 @@
             (click)="promptRemovePin()"
             *ngIf="hasPin"
             [disabled]="saving"
-            type="button"
-          >
+            type="button">
             <ion-icon name="trash-outline" slot="start"></ion-icon>
             Remove Password
           </ion-button>
@@ -145,6 +253,21 @@
         <div class="qr-container" *ngIf="qrCodeImage; else qrPlaceholder">
           <img [src]="qrCodeImage" alt="Patient QR Code" class="qr-image" />
           <p class="qr-description">Scan this code to access patient profile</p>
+
+          <!-- Unique Security Code (single line, scrolls horizontally if long) -->
+          <div class="qr-security"
+               style="display:flex;align-items:center;gap:8px;justify-content:center;margin-top:6px;flex-wrap:nowrap;min-width:0;">
+            <strong style="flex:0 0 auto;font-weight:800;">Security Code:</strong>
+            <code class="sec-code"
+                  style="flex:1 1 auto;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation Mono','Courier New',monospace;
+                         font-weight:800;white-space:nowrap;overflow-x:auto;overflow-y:hidden;display:block;scrollbar-width:none;-ms-overflow-style:none;">
+              {{ securityCode }}
+            </code>
+            <ion-button fill="clear" size="small" (click)="copySecurityCode()" aria-label="Copy security code">
+              <ion-icon name="copy-outline"></ion-icon>
+            </ion-button>
+          </div>
+
           <small class="qr-data">{{ qrCodeData }}</small>
         </div>
         <ng-template #qrPlaceholder>
@@ -185,3 +308,4 @@
     </div>
   </div>
 </ion-content>
+

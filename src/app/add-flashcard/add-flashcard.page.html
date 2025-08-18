@@ -12,16 +12,34 @@
 <ion-content class="add-flashcard-page" [scrollY]="true">
   <div class="form-wrapper">
 
-    <!-- Name -->
-    <ion-item>
-      <ion-label position="floating">Name</ion-label>
-      <ion-input [(ngModel)]="name" required></ion-input>
-    </ion-item>
+    <!-- Fixed/Sticky target-picker (Built-in vs Your Categories) -->
+<div class="target-picker" role="tablist" aria-label="Save target">
+  <button
+    class="target-tab"
+    [class.active]="activeTarget === 'builtin'"
+    (click)="selectTarget('builtin')"
+    role="tab"
+    [attr.aria-selected]="activeTarget === 'builtin' ? 'true' : 'false'">
+    <ion-icon name="albums-outline"></ion-icon>
+    <span>Built-in</span>
+  </button>
 
-    <!-- Category (senior-friendly segmented buttons) -->
-    <div class="section">
-      <div class="section-title">Category</div>
-      <ion-segment [(ngModel)]="category" mode="ios" class="big-segment">
+  <button
+    class="target-tab"
+    [class.active]="activeTarget === 'custom'"
+    (click)="selectTarget('custom')"
+    role="tab"
+    [attr.aria-selected]="activeTarget === 'custom' ? 'true' : 'false'">
+    <ion-icon name="folder-open-outline"></ion-icon>
+    <span>Your Categories</span>
+  </button>
+</div>
+
+
+    <!-- Built-in categories (People / Objects / Places) -->
+    <div class="section" *ngIf="activeTarget === 'builtin'">
+      <div class="section-title">Built-in Category</div>
+      <ion-segment [(ngModel)]="category" mode="ios" class="big-segment" (ionChange)="clearCustomSelection()">
         <ion-segment-button value="people">
           <ion-icon name="people-circle-outline"></ion-icon>
           <ion-label>People</ion-label>
@@ -36,6 +54,36 @@
         </ion-segment-button>
       </ion-segment>
     </div>
+
+    <!-- Custom categories strip (sticky style, fixed position within page) -->
+    <div class="section" *ngIf="activeTarget === 'custom'">
+      <div class="section-title">Your Categories</div>
+
+      <div class="custom-strip" [class.empty]="customCategories.length === 0">
+        <ng-container *ngIf="customCategories.length > 0; else noCustom">
+          <button
+            class="cat-chip"
+            *ngFor="let c of customCategories"
+            [class.selected]="selectedCustomCategoryId === c.id"
+            (click)="selectCustomCategory(c.id)"
+            title="{{ c.name }}">
+            <span class="chip-emoji">{{ c.emoji || '🗂️' }}</span>
+            <span class="chip-name">{{ c.name }}</span>
+          </button>
+        </ng-container>
+        <ng-template #noCustom>
+          <div class="no-custom-hint">
+            No custom categories yet. Create one on the Home page, then come back here to save into it.
+          </div>
+        </ng-template>
+      </div>
+    </div>
+
+    <!-- Name -->
+    <ion-item>
+      <ion-label position="floating">Name</ion-label>
+      <ion-input [(ngModel)]="name" required></ion-input>
+    </ion-item>
 
     <!-- Photo -->
     <div class="section">
@@ -71,94 +119,89 @@
       </ion-grid>
     </div>
 
-    <!-- Voice -->
-<div class="section">
-  <div class="section-title">Voice (optional)</div>
+    <!-- Voice (optional) -->
+    <div class="section">
+      <div class="section-title">Voice (optional)</div>
 
-  <!-- Large record button -->
-  <div class="record-area">
-    <button
-      class="record-btn"
-      [class.recording]="isRecording"
-      (click)="recordAudio()
-"
-      aria-label="Record or Stop">
-      <ion-icon [name]="isRecording ? 'stop' : 'mic'"></ion-icon>
-      <div class="record-label">{{ isRecording ? 'Stop' : 'Record' }}</div>
-    </button>
+      <div class="record-area">
+        <button
+          class="record-btn"
+          [class.recording]="isRecording"
+          (click)="recordAudio()"
+          aria-label="Record or Stop">
+          <ion-icon [name]="isRecording ? 'stop' : 'mic'"></ion-icon>
+          <div class="record-label">{{ isRecording ? 'Stop' : 'Record' }}</div>
+        </button>
 
-    <div class="record-timer" *ngIf="isRecording">
-      <span class="dot"></span>
-      <span class="time">{{ recordingTime }}</span>
-    </div>
-  </div>
-
-  <!-- NEW: Upload audio from files/storage -->
-  <ion-grid class="btn-row" *ngIf="!isRecording">
-    <ion-row>
-      <ion-col size="12">
-        <ion-button expand="block" color="dark" (click)="selectAudio()">
-          <ion-icon slot="start" name="musical-notes"></ion-icon>
-          Upload Audio (MP3 / M4A)
-        </ion-button>
-        <div class="audio-hint">Supports MP3 and M4A voice clips.</div>
-      </ion-col>
-    </ion-row>
-  </ion-grid>
-
-  <!-- Player -->
-  <div *ngIf="audio && !isRecording" class="audio-player">
-    <div class="player-header">
-      <ion-icon name="headset" color="primary"></ion-icon>
-      <span>Preview</span>
-
-      <div class="header-actions">
-        <ion-button size="small" color="warning" (click)="startNewRecording()">
-          <ion-icon name="refresh" slot="start"></ion-icon>
-          Re-record
-        </ion-button>
-        <ion-button size="small" color="danger" (click)="removeAudio()">
-          <ion-icon name="trash" slot="start"></ion-icon>
-          Delete
-        </ion-button>
-      </div>
-    </div>
-
-    <div class="player-controls">
-      <ion-button shape="round" size="large" fill="solid" color="light" (click)="togglePlayback()">
-        <ion-icon [name]="isPlaying ? 'pause' : 'play'"></ion-icon>
-      </ion-button>
-
-      <div class="progress-container">
-        <ion-range
-          min="0"
-          [max]="audioDuration"
-          [value]="currentTime"
-          (ionChange)="seekAudio($event)"
-          step="0.01"
-          color="primary">
-        </ion-range>
-        <div class="time-display">
-          <span>{{ formatTime(currentTime) }}</span>
-          <span>{{ formatTime(audioDuration) }}</span>
+        <div class="record-timer" *ngIf="isRecording">
+          <span class="dot"></span>
+          <span class="time">{{ recordingTime }}</span>
         </div>
       </div>
+
+      <ion-grid class="btn-row" *ngIf="!isRecording">
+        <ion-row>
+          <ion-col size="12">
+            <ion-button expand="block" color="dark" (click)="selectAudio()">
+              <ion-icon slot="start" name="musical-notes"></ion-icon>
+              Upload Audio (MP3 / M4A)
+            </ion-button>
+            <div class="audio-hint">Supports MP3 and M4A voice clips.</div>
+          </ion-col>
+        </ion-row>
+      </ion-grid>
+
+      <div *ngIf="audio && !isRecording" class="audio-player">
+        <div class="player-header">
+          <ion-icon name="headset" color="primary"></ion-icon>
+          <span>Preview</span>
+
+          <div class="header-actions">
+            <ion-button size="small" color="warning" (click)="startNewRecording()">
+              <ion-icon name="refresh" slot="start"></ion-icon>
+              Re-record
+            </ion-button>
+            <ion-button size="small" color="danger" (click)="removeAudio()">
+              <ion-icon name="trash" slot="start"></ion-icon>
+              Delete
+            </ion-button>
+          </div>
+        </div>
+
+        <div class="player-controls">
+          <ion-button shape="round" size="large" fill="solid" color="light" (click)="togglePlayback()">
+            <ion-icon [name]="isPlaying ? 'pause' : 'play'"></ion-icon>
+          </ion-button>
+
+          <div class="progress-container">
+            <ion-range
+              min="0"
+              [max]="audioDuration"
+              [value]="currentTime"
+              (ionChange)="seekAudio($event)"
+              step="0.01"
+              color="primary">
+            </ion-range>
+            <div class="time-display">
+              <span>{{ formatTime(currentTime) }}</span>
+              <span>{{ formatTime(audioDuration) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <audio
+          #audioPlayer
+          [src]="audio"
+          preload="metadata"
+          (loadedmetadata)="onAudioLoaded()"
+          (timeupdate)="onTimeUpdate()"
+          (ended)="onAudioEnded()"
+          (pause)="onAudioPause()"
+          (play)="onAudioPlay()"
+          style="display: none;">
+        </audio>
+      </div>
     </div>
-
-    <audio
-      #audioPlayer
-      [src]="audio"
-      preload="metadata"
-      (loadedmetadata)="onAudioLoaded()"
-      (timeupdate)="onTimeUpdate()"
-      (ended)="onAudioEnded()"
-      (pause)="onAudioPause()"
-      (play)="onAudioPlay()"
-      style="display: none;">
-    </audio>
-  </div>
-</div>
-
 
     <!-- Save -->
     <ion-button
@@ -166,7 +209,7 @@
       color="success"
       class="save-button"
       (click)="saveFlashcard()"
-      [disabled]="isSaving || !name || !image">
+      [disabled]="isSaving || !name || !image || (activeTarget==='custom' && !selectedCustomCategoryId)">
       <ion-icon slot="start" name="save"></ion-icon>
       {{ isSaving ? 'Saving…' : 'Save Flashcard' }}
     </ion-button>

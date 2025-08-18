@@ -105,3 +105,48 @@
   .settings-container { padding: 12px; }
   .glass-card { padding: 14px; }
 }
+
+/* Match the home page avatar border style (gradient ring + white inner edge) */
+.settings-container .profile-card .profile-icon {
+  /* size & shape */
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex: 0 0 auto;
+  cursor: pointer;
+
+  /* gradient "outer ring" like home */
+  --ring: linear-gradient(135deg, #667eea 0%, #764ba2 50%, #f093fb 100%);
+  background: var(--ring);
+  padding: 3px; /* ring thickness */
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.25); /* subtle depth */
+}
+
+/* white inner edge + perfect circle image */
+.settings-container .profile-card .profile-icon img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 50%;
+  background: #fff;       /* white inner edge under the photo */
+  object-fit: cover;
+}
+
+.avatar-ring {
+  box-sizing: border-box;
+  border: 3px solid transparent;    /* gradient ring thickness */
+  padding: 3px;                      /* white inner edge */
+  --ring: linear-gradient(135deg, #667eea 0%, #764ba2 50%, #f093fb 100%);
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    var(--ring) border-box;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.25);
+}
+.avatar-ring img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 50%;
+}
