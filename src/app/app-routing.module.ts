@@ -80,7 +80,11 @@ const routes: Routes = [
     path: 'video-memories',
     loadChildren: () => import('./pages/video-memories/video-memories.module').then( m => m.VideoMemoriesPageModule)
   },
-  { path: 'category/:id', loadChildren: () => import('./pages/custom-category/custom-category.module').then(m => m.CustomCategoryModule) }
+  { path: 'category/:id', loadChildren: () => import('./pages/custom-category/custom-category.module').then(m => m.CustomCategoryModule) },  {
+    path: 'options',
+    loadChildren: () => import('./pages/options/options.module').then( m => m.OptionsPageModule)
+  }
+
 
 
 

@@ -1,21 +1,24 @@
 <ion-header class="app-header">
   <ion-toolbar>
+    <!-- Back button (left) -->
     <ion-buttons slot="start">
-      <ion-button routerLink="/home" fill="clear" aria-label="Back">
-        <ion-icon name="arrow-back-outline" slot="icon-only"></ion-icon>
+      <ion-button class="icon-btn back-btn" fill="clear" routerLink="/home">
+        <ion-icon name="arrow-back-outline"></ion-icon>
       </ion-button>
     </ion-buttons>
 
-    <ion-title class="app-title">{{ title }}</ion-title>
+    <!-- Title (center) -->
+    <ion-title class="app-title">ALALA</ion-title>
 
-    <!-- Add button (hidden in Patient Mode) -->
-    <ion-buttons slot="end" *ngIf="!isPatientMode">
-      <ion-button class="icon-btn" (click)="onAddCard()" aria-label="Add flashcard">
+    <!-- Settings button (right) -->
+    <ion-buttons slot="end">
+      <ion-button class="icon-btn settings-btn" fill="clear" routerLink="/add-flashcard">
         <ion-icon name="add-circle-outline"></ion-icon>
       </ion-button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
+
 
 <ion-content class="game-home-screen" [fullscreen]="true">
   <!-- Floating background -->

@@ -1,23 +1,25 @@
 <ion-header class="app-header">
   <ion-toolbar>
-    <!-- App Title -->
-    <ion-title class="app-title">ALALA</ion-title>
-
-    <!-- Right Side Buttons -->
-    <ion-buttons slot="end">
-      <!-- Patient Mode Toggle -->
-      <ion-button class="mode-toggle" (click)="onPatientModeToggle()">
+    <!-- Left side: Patient/Standard toggle -->
+    <ion-buttons slot="start">
+      <ion-button class="mode-toggle mode-white" (click)="onPatientModeToggle()">
         <ion-icon [name]="isPatientMode ? 'lock-closed' : 'lock-open'"></ion-icon>
         <span>{{ isPatientMode ? 'Patient' : 'Standard' }}</span>
       </ion-button>
+    </ion-buttons>
 
-      <!-- Settings (hidden in Patient Mode) -->
-      <ion-button routerLink="/settings" class="icon-btn" *ngIf="!isPatientMode">
+    <!-- App title -->
+    <ion-title class="app-title">ALALA</ion-title>
+
+    <!-- Right side: Settings -->
+    <ion-buttons slot="end">
+      <ion-button routerLink="/settings" class="settings-btn" *ngIf="!isPatientMode">
         <ion-icon name="settings-outline"></ion-icon>
       </ion-button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
+
 
 <ion-content class="game-home-screen" [scrollEvents]="true" [fullscreen]="true">
   <!-- Floating Background Elements -->

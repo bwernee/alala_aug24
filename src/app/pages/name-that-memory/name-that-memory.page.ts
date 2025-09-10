@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, OnDestroy } from '@angular/core';
 import { Router } from '@angular/router';
 
 type Category = 'people' | 'places' | 'objects' | string;
@@ -13,7 +13,6 @@ interface RawCard {
   imagePath?: string;
   category?: string;
 }
-
 interface GameCard {
   id?: string;
   label: string;
@@ -21,7 +20,7 @@ interface GameCard {
   category: Category;
 }
 
-/* ===== Custom categories ===== */
+/* ===== Custom categories storage keys ===== */
 const CATEGORIES_KEY = 'alala_custom_categories_v1';
 const CARDS_PREFIX   = 'alala_cards_';
 
@@ -32,7 +31,6 @@ interface CustomCategory {
   emoji?: string;
   createdAt?: number;
 }
-
 interface RawCustomCard {
   id: string;
   categoryId: string;
@@ -44,40 +42,61 @@ interface RawCustomCard {
   createdAt?: number;
 }
 
+type Selection =
+  | { type: 'builtin'; value: 'people' | 'places' | 'objects' }
+  | { type: 'custom'; value: string };
+
 @Component({
   selector: 'app-name-that-memory',
   templateUrl: './name-that-memory.page.html',
   styleUrls: ['./name-that-memory.page.scss'],
   standalone: false,
 })
-export class NameThatMemoryPage implements OnInit {
-  // ===== Header (match Home) =====
+export class NameThatMemoryPage implements OnInit, OnDestroy {
+  /* Header */
   isPatientMode = false;
 
-  // data
+  /* Category picker */
+  isCategoryPickerOpen = false;
+  userCategories: CustomCategory[] = [];
+  selectedFilter: Selection | null = null; // MUST choose a category
+
+  /* Counts for picker */
+  counts: {
+    people: number;
+    places: number;
+    objects: number;
+    custom: Record<string, number>;
+  } = { people: 0, places: 0, objects: 0, custom: {} };
+
+  /* Data pools */
+  allCards: GameCard[] = [];
   gameCards: GameCard[] = [];
 
-  // round state
+  /* Round state */
   currentCard: GameCard | null = null;
   options: string[] = [];
   currentQuestion = 0;
   totalQuestions = 10;
   correctAnswers = 0;
 
-  // UI state
+  /* UI state */
   showResult = false;
   isCorrect = false;
   showGameComplete = false;
 
-  // completion control (show result first on last Q)
+  /* Control */
   private shouldCompleteAfterResult = false;
 
-  // tracking
+  /* Tracking */
   skipCount = 0;
   skippedCardIds: string[] = [];
   private askedLabels = new Set<string>();
 
-  // default filler names if user pool too small
+  /* Live watcher for categories while modal is open */
+  private categoriesWatchTimer: any = null;
+  private lastCategoriesHash = '';
+
   private readonly DEFAULT_NAMES = [
     'Aurelia','Thaddeus','Isolde','Cassian','Mirella',
     'Osric','Linnea','Percival','Elowen','Soren',
@@ -86,7 +105,25 @@ export class NameThatMemoryPage implements OnInit {
 
   constructor(private router: Router) {}
 
-  // ===== Header helpers (same as Home) =====
+  /* ===== Lifecycle ===== */
+  ngOnInit() {
+    this.loadPatientModeFromStorage();
+    this.userCategories = this.getAllUserCategories();
+    this.computeCounts();
+    this.openCategoryPicker(); // force a category choice before playing
+  }
+
+  ionViewWillEnter() {
+    this.userCategories = this.getAllUserCategories();
+    this.computeCounts();
+    this.openCategoryPicker();
+  }
+
+  ngOnDestroy() {
+    this.stopCategoriesWatcher();
+  }
+
+  /* ===== Header helpers ===== */
   togglePatientMode() {
     this.isPatientMode = !this.isPatientMode;
     try { localStorage.setItem('patientMode', JSON.stringify(this.isPatientMode)); } catch {}
@@ -98,18 +135,78 @@ export class NameThatMemoryPage implements OnInit {
     } catch { this.isPatientMode = false; }
   }
 
-  ngOnInit() {
-    this.loadPatientModeFromStorage();
+  /* =========================
+   * Category Picker Controls
+   * ========================= */
+  openCategoryPicker() {
+    this.isCategoryPickerOpen = true;
+    this.startCategoriesWatcher();
+  }
+  closeCategoryPicker() {
+    this.isCategoryPickerOpen = false;
+    this.stopCategoriesWatcher();
+  }
+  closePickerToHome() {
+    this.closeCategoryPicker();
+    this.router.navigate(['/home']);
+  }
+
+  chooseBuiltin(builtin: 'people' | 'places' | 'objects') {
+    this.selectedFilter = { type: 'builtin', value: builtin };
+    this.closeCategoryPicker();
+    this.setupNewRun();
+  }
+  chooseCustom(categoryId: string) {
+    this.selectedFilter = { type: 'custom', value: categoryId };
+    this.closeCategoryPicker();
     this.setupNewRun();
   }
 
-  // If using Ionic, this ensures a fresh run when revisiting
-  ionViewWillEnter() {
-    this.setupNewRun();
+  /* ---- live refresh while modal open ---- */
+  private startCategoriesWatcher() {
+    this.lastCategoriesHash = this.readCategoriesHash();
+    this.stopCategoriesWatcher(); // safety
+    this.categoriesWatchTimer = setInterval(() => {
+      const h = this.readCategoriesHash();
+      if (h !== this.lastCategoriesHash) {
+        this.lastCategoriesHash = h;
+        this.userCategories = this.getAllUserCategories();
+        this.computeCounts();
+      }
+    }, 1000);
+  }
+  private stopCategoriesWatcher() {
+    if (this.categoriesWatchTimer) {
+      clearInterval(this.categoriesWatchTimer);
+      this.categoriesWatchTimer = null;
+    }
+  }
+  private readCategoriesHash(): string {
+    try {
+      const raw = localStorage.getItem(CATEGORIES_KEY) || '[]';
+      return `${raw.length}:${raw}`;
+    } catch { return '0'; }
   }
 
+  /* ============== Game setup (category-only) ============== */
   private setupNewRun() {
-    this.loadAllCards();
+    // Require a category
+    if (!this.selectedFilter) {
+      this.openCategoryPicker();
+      return;
+    }
+
+    // Build pool according to selected category ONLY
+    this.allCards = this.loadCardsByFilter(this.selectedFilter);
+
+    // De-duplicate by (label,image,category)
+    const seen = new Set<string>();
+    this.gameCards = this.allCards.filter(c => {
+      const key = `${c.category}::${(c.label || '').toLowerCase()}::${c.image}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return !!c.label && !!c.image;
+    });
 
     const uniqueCount = new Set(this.gameCards.map(c => c.label.toLowerCase())).size;
     this.totalQuestions = Math.min(10, Math.max(uniqueCount, 0));
@@ -132,32 +229,40 @@ export class NameThatMemoryPage implements OnInit {
     }
   }
 
-  // --------- Data loading & normalization ---------
-  private loadAllCards() {
+  private loadCardsByFilter(filter: Selection): GameCard[] {
     const people = this.readCardsWithFallbacks('people');
     const places = this.readCardsWithFallbacks('places');
     const objects = this.readCardsWithFallbacks('objects');
 
-    // ✅ add customs
-    const customs = this.loadCustomGameCards();
+    if (filter.type === 'builtin') {
+      const cat = filter.value;
+      const map: Record<'people' | 'places' | 'objects', GameCard[]> = {
+        people, places, objects
+      };
+      return map[cat].map(c => ({ ...c, category: cat }));
+    }
 
-    const all: GameCard[] = [
-      ...people.map(c => ({ ...c, category: 'people' as Category })),
-      ...places.map(c => ({ ...c, category: 'places' as Category })),
-      ...objects.map(c => ({ ...c, category: 'objects' as Category })),
-      ...customs, // ✅ merged
-    ];
+    // custom single category id
+    if (filter.type === 'custom') {
+      const id = filter.value;
+      const cats = this.getAllUserCategories();
+      const cat = cats.find(c => c.id === id);
+      if (!cat) return [];
+      const raw = this.readCustomCards(id).filter(c => c.type === 'photo');
+      return raw
+        .filter(r => !!r.label && !!r.src)
+        .map(r => ({
+          id: r.id,
+          label: (r.label || 'Untitled').toString().trim(),
+          image: (r.src || '').toString().trim(),
+          category: (cat.name || 'custom').toString().trim().toLowerCase()
+        }));
+    }
 
-    // de-duplicate by (label,image,category)
-    const seen = new Set<string>();
-    this.gameCards = all.filter(c => {
-      const key = `${c.category}::${c.label.toLowerCase()}::${c.image}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return !!c.label;
-    });
+    return [];
   }
 
+  /* --------- Data loading & normalization --------- */
   private readCardsWithFallbacks(category: Category): GameCard[] {
     const keys = this.buildKeyCandidates(category);
     const result: GameCard[] = [];
@@ -173,7 +278,7 @@ export class NameThatMemoryPage implements OnInit {
 
       for (const r of arr) {
         const card = this.normalizeCard(r, category);
-        if (!card.label) continue;
+        if (!card.label || !card.image) continue;
         const k = `${card.label.toLowerCase()}::${card.image}`;
         if (seen.has(k)) continue;
         seen.add(k);
@@ -202,7 +307,7 @@ export class NameThatMemoryPage implements OnInit {
   private getAllUserCategories(): CustomCategory[] {
     try {
       const raw = localStorage.getItem(CATEGORIES_KEY);
-      const arr = raw ? JSON.parse(raw) as CustomCategory[] : [];
+      const arr = raw ? (JSON.parse(raw) as CustomCategory[]) : [];
       return Array.isArray(arr) ? arr : [];
     } catch { return []; }
   }
@@ -210,20 +315,18 @@ export class NameThatMemoryPage implements OnInit {
   private readCustomCards(categoryId: string): RawCustomCard[] {
     try {
       const raw = localStorage.getItem(`${CARDS_PREFIX}${categoryId}`);
-      return raw ? JSON.parse(raw) as RawCustomCard[] : [];
+      return raw ? (JSON.parse(raw) as RawCustomCard[]) : [];
     } catch { return []; }
   }
 
-  /** Convert all custom photo cards into GameCard[] using the category's name */
+  /** Convert all custom photo cards into GameCard[] using each category's name */
   private loadCustomGameCards(): GameCard[] {
     const cats = this.getAllUserCategories();
     if (cats.length === 0) return [];
 
     const list: GameCard[] = [];
     for (const cat of cats) {
-      const raw = this.readCustomCards(cat.id)
-        .filter(c => c.type === 'photo'); // show photos only for this game UI
-
+      const raw = this.readCustomCards(cat.id).filter(c => c.type === 'photo');
       for (const r of raw) {
         const label = (r.label || 'Untitled').toString().trim();
         const image = (r.src || '').toString().trim();
@@ -240,7 +343,7 @@ export class NameThatMemoryPage implements OnInit {
     return list;
   }
 
-  // --------- Game flow ---------
+  /* --------- Game flow --------- */
   private startNewQuestion() {
     if (this.currentQuestion >= this.totalQuestions || this.gameCards.length === 0) {
       this.endGame();
@@ -251,19 +354,18 @@ export class NameThatMemoryPage implements OnInit {
 
     // pick a card we haven’t asked yet (by label) if possible
     const pool = this.gameCards.filter(c => !this.askedLabels.has(c.label));
-    const card = (pool.length ? pool : this.gameCards)[
-      Math.floor(Math.random() * (pool.length ? pool.length : this.gameCards.length))
-    ];
+    const base = pool.length ? pool : this.gameCards;
+    const card = base[Math.floor(Math.random() * base.length)];
     this.askedLabels.add(card.label);
     this.currentCard = card;
 
-    // Build options: correct + 3 distractors from ALL labels (not by category)
+    // Build options: correct + 3 distractors (from the SAME category pool)
     const correct = card.label;
     const allOtherLabels = this.gameCards
       .filter(c => c.label !== correct)
       .map(c => c.label);
 
-    // Filter near-duplicates from the global list
+    // Filter near-duplicates
     const filtered = allOtherLabels.filter(l => !this.isSimilar(l, correct));
     const poolNames = this.shuffle([...filtered]);
 
@@ -328,6 +430,7 @@ export class NameThatMemoryPage implements OnInit {
         correctAnswers: this.correctAnswers,
         skipCount: this.skipCount,
         skippedCardIds: this.skippedCardIds,
+        filter: this.selectedFilter
       });
       localStorage.setItem(key, JSON.stringify(history));
     } catch {}
@@ -344,10 +447,11 @@ export class NameThatMemoryPage implements OnInit {
   }
 
   playAgain() {
+    // Keep the same category and restart
     this.setupNewRun();
   }
 
-  // --------- Progress helpers ---------
+  /* --------- Progress helpers --------- */
   private getAnsweredCount(): number {
     if (this.totalQuestions <= 0) return 0;
     if (this.showGameComplete) return this.totalQuestions;
@@ -361,13 +465,13 @@ export class NameThatMemoryPage implements OnInit {
     return Math.min(100, Math.max(0, Math.round(pct)));
   }
 
-  // --------- Template helpers ---------
+  /* --------- Template helpers --------- */
   imgSrc(card: GameCard | null): string {
     if (!card) return 'assets/img/placeholder.png';
     return card.image || 'assets/img/placeholder.png';
   }
 
-  // --------- Utils ---------
+  /* --------- Utils --------- */
   private shuffle<T>(arr: T[]): T[] {
     const a = [...arr];
     for (let i = a.length - 1; i > 0; i--) {
@@ -428,5 +532,26 @@ export class NameThatMemoryPage implements OnInit {
       }
     }
     return dp[m][n];
+  }
+
+  /* --------- Counts for picker --------- */
+  private computeCounts() {
+    const people = this.readCardsWithFallbacks('people');
+    const places = this.readCardsWithFallbacks('places');
+    const objects = this.readCardsWithFallbacks('objects');
+
+    const customCounts: Record<string, number> = {};
+    const cats = this.getAllUserCategories();
+    for (const c of cats) {
+      const list = this.readCustomCards(c.id).filter(r => r.type === 'photo' && r.label && r.src);
+      customCounts[c.id] = list.length;
+    }
+
+    this.counts = {
+      people: people.length,
+      places: places.length,
+      objects: objects.length,
+      custom: customCounts
+    };
   }
 }

@@ -1,19 +1,10 @@
 <ion-header class="app-header">
   <ion-toolbar>
-    <ion-title class="app-title">ALALA</ion-title>
-    <ion-buttons slot="end">
-      <ion-button class="mode-toggle" (click)="togglePatientMode()">
-        <ion-icon [name]="isPatientMode ? 'lock-closed' : 'lock-open'"></ion-icon>
-        <span>{{ isPatientMode ? 'Patient' : 'Standard' }}</span>
-      </ion-button>
-      <ion-button routerLink="/settings" class="icon-btn">
-        <ion-icon name="settings-outline"></ion-icon>
-      </ion-button>
-    </ion-buttons>
+    <ion-title class="app-title">Name that Memory</ion-title>
   </ion-toolbar>
 </ion-header>
-
-<ion-content class="game-home-screen" [fullscreen]="true">
+<!-- Scrollable page -->
+<ion-content class="game-home-screen" [fullscreen]="true" [scrollY]="true">
   <!-- Background (same as Home) -->
   <div class="floating-circles">
     <div class="floating-circle circle-1"></div>
@@ -27,15 +18,15 @@
     <div class="floating-emoji emoji-4">🌟</div>
   </div>
 
-  <!-- Progress (no numbers) -->
-  <div class="progress-container" *ngIf="totalQuestions > 0">
+  <!-- Progress -->
+  <div class="progress-container" *ngIf="totalQuestions > 0 && !isCategoryPickerOpen">
     <div class="progress-bar" role="progressbar" [attr.aria-valuenow]="progressPct" aria-valuemin="0" aria-valuemax="100">
       <div class="progress-fill" [style.width.%]="progressPct"></div>
     </div>
   </div>
 
   <!-- Empty -->
-  <div *ngIf="gameCards.length === 0" class="empty-state-wrapper">
+  <div *ngIf="gameCards.length === 0 && !isCategoryPickerOpen" class="empty-state-wrapper">
     <div class="empty-state">
       <div class="empty-icon">🧠</div>
       <h2>No Cards Yet</h2>
@@ -48,7 +39,7 @@
   </div>
 
   <!-- Game -->
-  <div *ngIf="gameCards.length > 0" class="game-container">
+  <div *ngIf="gameCards.length > 0 && !isCategoryPickerOpen" class="game-container">
     <div class="focus-banner" aria-hidden="true">
       Tap the correct name
     </div>
@@ -57,7 +48,7 @@
       <div class="question-card">
         <div class="image-container">
           <div class="image-frame">
-            <img [src]="imgSrc(currentCard)" [alt]="currentCard?.label || 'Memory image'" />
+            <img [src]="imgSrc(currentCard)" [alt]="currentCard.label || 'Memory image'" />
           </div>
         </div>
         <div class="question-text">
@@ -94,7 +85,88 @@
   </div>
 </ion-content>
 
-<!-- Result (white card + gradient button, fixed size) -->
+<!-- ========= CATEGORY PICKER OVERLAY (scrollable, category-only) ========= -->
+<div *ngIf="isCategoryPickerOpen" class="picker-overlay" role="dialog" aria-modal="true">
+  <div class="picker-card" tabindex="-1">
+    <!-- Top bar with BACK icon on LEFT -->
+    <div class="picker-topbar">
+      <button class="icon-round" aria-label="Back" (click)="closePickerToHome()">
+        <ion-icon name="chevron-back-outline"></ion-icon>
+      </button>
+
+      <div class="picker-title">
+        <span class="emoji">🧠</span>
+        <div class="txt">
+          <h2>Choose a Category</h2>
+          <p>Select what you want to play</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Grid -->
+    <div class="picker-grid">
+      <!-- Built-ins -->
+      <div class="game-card people-game" (click)="chooseBuiltin('people')">
+        <div class="ribbon">Built‑in</div>
+        <div class="card-glow"></div>
+        <div class="game-icon">👨‍👩‍👧‍👦</div>
+        <h3>People</h3>
+        <p>Family & Friends</p>
+        <div class="stats">
+          <ion-icon name="albums-outline"></ion-icon>
+          <span>{{ counts.people || 0 }} cards</span>
+        </div>
+      </div>
+
+      <div class="game-card places-game" (click)="chooseBuiltin('places')">
+        <div class="ribbon">Built‑in</div>
+        <div class="card-glow"></div>
+        <div class="game-icon">🏡</div>
+        <h3>Places</h3>
+        <p>Special Locations</p>
+        <div class="stats">
+          <ion-icon name="albums-outline"></ion-icon>
+          <span>{{ counts.places || 0 }} cards</span>
+        </div>
+      </div>
+
+      <div class="game-card objects-game" (click)="chooseBuiltin('objects')">
+        <div class="ribbon">Built‑in</div>
+        <div class="card-glow"></div>
+        <div class="game-icon">🧸</div>
+        <h3>Objects</h3>
+        <p>Meaningful Items</p>
+        <div class="stats">
+          <ion-icon name="albums-outline"></ion-icon>
+          <span>{{ counts.objects || 0 }} cards</span>
+        </div>
+      </div>
+
+      <!-- Custom categories -->
+      <div
+        class="game-card custom-game"
+        *ngFor="let c of userCategories"
+        (click)="chooseCustom(c.id)"
+        [attr.data-id]="c.id">
+        <div class="ribbon alt">Custom</div>
+        <div class="card-glow"></div>
+        <div class="game-icon">{{ c.emoji || '🗂️' }}</div>
+        <h3>{{ c.name }}</h3>
+        <p>{{ c.description || 'Custom category' }}</p>
+        <div class="stats">
+          <ion-icon name="albums-outline"></ion-icon>
+          <span>{{ (counts.custom[c.id] || 0) }} cards</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="picker-footer-hint">
+      Tip: add cards from Home. New categories appear here automatically.
+    </div>
+  </div>
+</div>
+
+<!-- Result (light modal) -->
 <div *ngIf="showResult" class="result-overlay" role="dialog" aria-modal="true">
   <div class="result-modal result-modal--light">
     <div class="result-icon" [class.correct]="isCorrect">
@@ -115,7 +187,7 @@
   </div>
 </div>
 
-<!-- Complete (white card + gradient buttons, fixed size) -->
+<!-- Complete (light modal) -->
 <div *ngIf="showGameComplete" class="result-overlay" role="dialog" aria-modal="true">
   <div class="result-modal result-modal--light">
     <div class="result-medallion result-medallion--light">

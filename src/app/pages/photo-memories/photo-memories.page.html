@@ -1,21 +1,18 @@
 <ion-header class="app-header">
   <ion-toolbar>
+    <!-- Back button (left) -->
     <ion-buttons slot="start">
-      <ion-button routerLink="/home" fill="clear">
-        <ion-icon name="arrow-back-outline" slot="icon-only"></ion-icon>
+      <ion-button class="icon-btn back-btn" fill="clear" routerLink="/home">
+        <ion-icon name="arrow-back-outline"></ion-icon>
       </ion-button>
     </ion-buttons>
 
+    <!-- Title (center) -->
     <ion-title class="app-title">Photo Memories</ion-title>
 
-    <!-- Add button (hidden in Patient Mode) -->
-    <ion-buttons slot="end">
-      <ion-button class="icon-btn" routerLink="/add-flashcard" *ngIf="!isPatientMode">
-        <ion-icon name="add-circle-outline" slot="icon-only"></ion-icon>
-      </ion-button>
-    </ion-buttons>
   </ion-toolbar>
 </ion-header>
+
 
 <ion-content class="game-home-screen" [fullscreen]="true">
   <!-- Same floating decor hooks as People page -->

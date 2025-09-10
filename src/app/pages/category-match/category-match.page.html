@@ -1,15 +1,6 @@
 <ion-header class="app-header">
   <ion-toolbar>
-    <ion-title class="app-title">ALALA</ion-title>
-    <ion-buttons slot="end">
-      <ion-button class="mode-toggle" (click)="togglePatientMode()">
-        <ion-icon [name]="isPatientMode ? 'lock-closed' : 'lock-open'"></ion-icon>
-        <span>{{ isPatientMode ? 'Patient' : 'Standard' }}</span>
-      </ion-button>
-      <ion-button routerLink="/settings" class="icon-btn">
-        <ion-icon name="settings-outline"></ion-icon>
-      </ion-button>
-    </ion-buttons>
+    <ion-title class="app-title">Category Match</ion-title>
   </ion-toolbar>
 </ion-header>
 
@@ -81,7 +72,7 @@
           (click)="selectAnswer(cat)"
           [attr.aria-label]="'Answer: ' + cat">
           <span class="option-text">{{ cat }}</span>
-          <ion-icon  class="option-caret" aria-hidden="true"></ion-icon>
+          <ion-icon class="option-caret" aria-hidden="true"></ion-icon>
         </button>
 
         <button

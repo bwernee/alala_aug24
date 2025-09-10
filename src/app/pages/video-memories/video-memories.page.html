@@ -1,21 +1,24 @@
 <ion-header class="app-header">
   <ion-toolbar>
+    <!-- Back button (left) -->
     <ion-buttons slot="start">
-      <ion-button routerLink="/home" fill="clear" aria-label="Back to Home">
-        <ion-icon name="arrow-back-outline" slot="icon-only"></ion-icon>
+      <ion-button class="icon-btn back-btn" fill="clear" routerLink="/home">
+        <ion-icon name="arrow-back-outline"></ion-icon>
       </ion-button>
     </ion-buttons>
 
+    <!-- Title (center) -->
     <ion-title class="app-title">Video Memories</ion-title>
 
-    <!-- Add button (hidden in Patient Mode) -->
+    <!-- Add button (right, hidden in Patient Mode) -->
     <ion-buttons slot="end">
       <ion-button
-        class="icon-btn"
-        (click)="openAddMenu()"
+        class="icon-btn add-btn"
+        fill="clear"
         *ngIf="!isPatientMode"
-        aria-label="Add Video">
-        <ion-icon name="add-circle-outline" slot="icon-only"></ion-icon>
+        (click)="openAddMenu()"
+      >
+        <ion-icon name="add-circle-outline"></ion-icon>
       </ion-button>
     </ion-buttons>
   </ion-toolbar>
@@ -76,7 +79,12 @@
               <div class="reel-title"
                    [class.expanded]="isTitleExpanded(i)"
                    (click)="onTitleTap(i)"
-                   title="Tap to {{ isTitleExpanded(i) ? 'collapse' : 'expand' }}">{{ (videos[realIndex(i)]?.label || 'Video memory') }}</div><ion-button *ngIf="!isPatientMode" class="edit-title-btn" fill="clear" size="small" (click)="startEdit(i)" aria-label="Edit title"><ion-icon name="create-outline"></ion-icon></ion-button>
+                   title="Tap to {{ isTitleExpanded(i) ? 'collapse' : 'expand' }}">
+                   {{ (videos[realIndex(i)]?.label || 'Video memory') }}
+              </div>
+              <ion-button *ngIf="!isPatientMode" class="edit-title-btn" fill="clear" size="small" (click)="startEdit(i)" aria-label="Edit title">
+                <ion-icon name="create-outline"></ion-icon>
+              </ion-button>
             </ng-container>
 
             <!-- EDIT MODE -->
@@ -93,7 +101,6 @@
               <ion-button fill="clear" size="small" (click)="saveEdit(realIndex(i))" aria-label="Save title">
                 <ion-icon name="checkmark-outline"></ion-icon>
               </ion-button>
-              <!-- cancel must run before blur -->
               <ion-button fill="clear" size="small" (mousedown)="onCancelMouseDown()" (click)="cancelEdit()" aria-label="Cancel edit">
                 <ion-icon name="close-outline"></ion-icon>
               </ion-button>
@@ -106,16 +113,10 @@
 
       <!-- Bottom controls -->
       <div class="reel-controls">
-        <!-- Play / Pause -->
-        <ion-button
-          fill="clear"
-          class="play-toggle"
-          (click)="onVideoTap(i)"
-          aria-label="Play/Pause">
+        <ion-button fill="clear" class="play-toggle" (click)="onVideoTap(i)" aria-label="Play/Pause">
           <ion-icon [name]="isPlaying(i) ? 'pause' : 'play'"></ion-icon>
         </ion-button>
 
-        <!-- Slider (bind to REAL index progress) -->
         <ion-range
           class="reel-range"
           [value]="progress[realIndex(i)]?.current ?? 0"
@@ -124,7 +125,6 @@
           [disabled]="!(progress[realIndex(i)] && progress[realIndex(i)].duration > 0)">
         </ion-range>
 
-        <!-- Time -->
         <div class="time-readout">
           {{ formatTime(progress[realIndex(i)]?.current || 0) }} /
           {{ formatTime(progress[realIndex(i)]?.duration || 0) }}

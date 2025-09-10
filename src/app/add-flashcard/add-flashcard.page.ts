@@ -3,6 +3,10 @@ import { Platform, ModalController, NavController } from '@ionic/angular';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MediaService } from '../services/media.service';
 
+// Native file persistence for images/audio
+import { Capacitor } from '@capacitor/core';
+import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
+
 type UUID = string;
 
 interface UserCategory {
@@ -13,8 +17,28 @@ interface UserCategory {
   createdAt: number;
 }
 
+type BuiltinCat = 'people' | 'objects' | 'places';
+
+interface BuiltinCard {
+  label: string;
+  image: string | null;
+  audio: string | null;
+  duration: number;
+}
+
 const CATEGORIES_KEY = 'alala_custom_categories_v1';
 const CARDS_PREFIX   = 'alala_cards_';
+
+// ---- Encoding shim (works across Capacitor versions) ----
+const FS_BASE64: any = ((): any => {
+  try {
+    // If enum exists and has BASE64, use it
+    // @ts-ignore
+    if (Encoding && (Encoding as any).BASE64) return (Encoding as any).BASE64;
+  } catch {}
+  // Fallback to literal string; we’ll cast to any when we pass it
+  return 'base64';
+})();
 
 @Component({
   selector: 'app-add-flashcard',
@@ -28,7 +52,7 @@ export class AddFlashcardPage implements OnInit {
   audio: string | null = null;
 
   // Built-in category (default)
-  category: 'people' | 'objects' | 'places' = 'people';
+  category: BuiltinCat = 'people';
 
   // Target selection
   activeTarget: 'builtin' | 'custom' = 'builtin';
@@ -63,7 +87,6 @@ export class AddFlashcardPage implements OnInit {
   ) {}
 
   ngOnInit() {
-    // Read defaultCategoryId from state or query param
     const st = (this.router.getCurrentNavigation()?.extras?.state || {}) as any;
     const stateId: string | undefined = st.defaultCategoryId;
     const stateName: string | undefined = st.defaultCategoryName;
@@ -72,10 +95,8 @@ export class AddFlashcardPage implements OnInit {
     this.defaultCategoryId = (stateId || qpId || null);
     this.defaultCategoryName = stateName || null;
 
-    // Load user's custom categories
     this.customCategories = this.getAllCategories();
 
-    // If we were launched from a specific custom category, preselect custom
     if (this.defaultCategoryId && this.customCategories.some(c => c.id === this.defaultCategoryId)) {
       this.activeTarget = 'custom';
       this.selectedCustomCategoryId = this.defaultCategoryId;
@@ -117,10 +138,8 @@ export class AddFlashcardPage implements OnInit {
   selectTarget(t: 'builtin' | 'custom') {
     this.activeTarget = t;
     if (t === 'builtin') {
-      // going back to built-in: keep previous built-in segment, clear custom selection
       this.selectedCustomCategoryId = null;
     } else {
-      // going to custom: if none selected yet but we have categories, pick first
       if (!this.selectedCustomCategoryId && this.customCategories.length > 0) {
         this.selectedCustomCategoryId = this.customCategories[0].id;
       }
@@ -133,7 +152,6 @@ export class AddFlashcardPage implements OnInit {
   }
 
   clearCustomSelection() {
-    // When user touches built-in segment, switch to built-in target automatically
     if (this.activeTarget !== 'builtin') this.activeTarget = 'builtin';
     this.selectedCustomCategoryId = null;
   }
@@ -152,12 +170,29 @@ export class AddFlashcardPage implements OnInit {
   async selectAudio() {
     try {
       const asset = await this.mediaService.pickAudioFile();
-      this.audio = asset.url;
-      await this.updateAccurateDuration(this.audio);
+      if (asset && (asset as any).base64) {
+        this.audio = (asset as any).base64; // data URL
+      } else if (asset?.url?.startsWith('blob:')) {
+        this.audio = await this.blobUrlToDataUrl(asset.url);
+      } else {
+        this.audio = asset.url;
+      }
+      await this.updateAccurateDuration(this.audio!);
     } catch (err) {
       console.error('Audio selection failed', err);
       alert('Audio selection failed or was cancelled.');
     }
+  }
+
+  private async blobUrlToDataUrl(blobUrl: string): Promise<string> {
+    const res = await fetch(blobUrl);
+    const blob = await res.blob();
+    return new Promise<string>((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result as string);
+      fr.onerror = reject;
+      fr.readAsDataURL(blob);
+    });
   }
 
   /* ---------- Audio: record ---------- */
@@ -251,7 +286,7 @@ export class AddFlashcardPage implements OnInit {
     return `${m}:${s.toString().padStart(2, '0')}`;
   }
 
-  /* ---------- Accurate duration ---------- */
+  /* ---------- Duration helpers ---------- */
   private async updateAccurateDuration(url: string, measuredSeconds?: number) {
     const decoded = await this.tryDecodeDuration(url);
     if (decoded && isFinite(decoded) && decoded > 0) {
@@ -316,6 +351,156 @@ export class AddFlashcardPage implements OnInit {
     });
   }
 
+  /* ---------- Media persistence helpers ---------- */
+  private async shrinkDataUrl(dataUrl: string, maxDim = 1280, quality = 0.8): Promise<string> {
+    if (!dataUrl.startsWith('data:image/')) return dataUrl;
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = dataUrl;
+    });
+
+    let { width, height } = img;
+    if (width <= maxDim && height <= maxDim) return dataUrl;
+
+    const ratio = width / height;
+    if (width > height) {
+      width = maxDim; height = Math.round(width / ratio);
+    } else {
+      height = maxDim; width = Math.round(height * ratio);
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', quality) || dataUrl;
+  }
+
+  private dataUrlToBase64(dataUrl: string): string {
+    const i = dataUrl.indexOf(',');
+    return i >= 0 ? dataUrl.slice(i + 1) : dataUrl;
+  }
+
+  private async persistDataUrlToFilesystem(dataUrl: string, prefix: 'img' | 'aud', fallbackExt: string): Promise<string> {
+    try {
+      const match = /^data:([^;]+)/.exec(dataUrl);
+      const mime = match?.[1] || '';
+      const extFromMime =
+        mime.includes('jpeg') ? 'jpg' :
+        mime.includes('jpg')  ? 'jpg' :
+        mime.includes('png')  ? 'png' :
+        mime.includes('webp') ? 'webp' :
+        mime.includes('ogg')  ? 'ogg' :
+        mime.includes('webm') ? 'webm' :
+        mime.includes('mp3')  ? 'mp3' :
+        mime.includes('m4a')  ? 'm4a' :
+        mime.includes('aac')  ? 'aac' : fallbackExt;
+
+      const filename = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2)}.${extFromMime}`;
+      const dataToWrite = prefix === 'img' ? await this.shrinkDataUrl(dataUrl) : dataUrl;
+      const base64 = this.dataUrlToBase64(dataToWrite);
+
+      // NOTE: cast to any to satisfy differing Capacitor types across versions
+      const write = await Filesystem.writeFile({
+        path: filename,
+        data: base64,
+        directory: Directory.Data,
+        encoding: FS_BASE64 as any,
+        recursive: true
+      } as any);
+
+      return Capacitor.convertFileSrc((write as any).uri || (write as any).path || '');
+    } catch (e) {
+      console.warn('persistDataUrlToFilesystem failed; trying tiny fallback', e);
+      if (prefix === 'img') {
+        try {
+          const tiny = await this.shrinkDataUrl(dataUrl, 640, 0.7);
+          const base64 = this.dataUrlToBase64(tiny);
+          const fallbackName = `${prefix}_tiny_${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`;
+          const writeTiny = await Filesystem.writeFile({
+            path: fallbackName,
+            data: base64,
+            directory: Directory.Data,
+            encoding: FS_BASE64 as any,
+            recursive: true
+          } as any);
+          return Capacitor.convertFileSrc((writeTiny as any).uri || (writeTiny as any).path || '');
+        } catch (e2) {
+          console.error('Tiny image fallback failed; using original data URL', e2);
+          return dataUrl; // last resort
+        }
+      }
+      return dataUrl;
+    }
+  }
+
+  private async ensurePersistentSrc(src: string | null, prefix: 'img' | 'aud', fallbackExt: string): Promise<string | null> {
+    if (!src) return null;
+
+    if (/^(https?:|capacitor:|file:)/i.test(src)) return src;
+    const isWeb = Capacitor.getPlatform() === 'web';
+
+    if (isWeb) {
+      if (prefix === 'img' && src.startsWith('data:image/')) {
+        return await this.shrinkDataUrl(src, 1280, 0.8);
+      }
+      return src;
+    }
+
+    if (src.startsWith('data:')) {
+      return await this.persistDataUrlToFilesystem(src, prefix, fallbackExt);
+    }
+
+    return src;
+  }
+
+  /* ---------- Safe localStorage ops with quota handling ---------- */
+  private safeGetArray<T = any>(key: string): T[] {
+    try {
+      return JSON.parse(localStorage.getItem(key) || '[]') as T[];
+    } catch {
+      return [];
+    }
+  }
+
+  private async normalizeMedia(list: BuiltinCard[]): Promise<BuiltinCard[]> {
+    const out: BuiltinCard[] = [];
+    for (const item of list) {
+      const normImage = item.image ? await this.ensurePersistentSrc(item.image, 'img', 'jpg') : null;
+      const normAudio = item.audio ? await this.ensurePersistentSrc(item.audio, 'aud', 'm4a') : null;
+      out.push({
+        label: item.label,
+        image: normImage || null,
+        audio: normAudio || null,
+        duration: Number(item.duration || 0)
+      });
+    }
+    return out;
+  }
+
+  private trySaveWithTrim(key: string, arr: any[], minKeep = 1): void {
+    let copy = arr.slice();
+    while (copy.length >= minKeep) {
+      try {
+        localStorage.setItem(key, JSON.stringify(copy));
+        return;
+      } catch (e) {
+        copy.splice(0, Math.min(3, copy.length - minKeep));
+        if (copy.length < minKeep) break;
+      }
+    }
+    try {
+      const lastOne = arr.slice(-minKeep);
+      localStorage.setItem(key, JSON.stringify(lastOne));
+    } catch (e2) {
+      console.error('Still cannot save after trimming. Storage is full.', e2);
+      throw e2;
+    }
+  }
+
   /* ---------- Save ---------- */
   async saveFlashcard() {
     if (this.isSaving) return;
@@ -323,7 +508,6 @@ export class AddFlashcardPage implements OnInit {
       alert('Please enter a name and select a photo.');
       return;
     }
-    // If saving into custom, ensure we have a category
     if (this.activeTarget === 'custom' && !this.selectedCustomCategoryId) {
       alert('Please choose one of your categories.');
       return;
@@ -331,49 +515,51 @@ export class AddFlashcardPage implements OnInit {
 
     this.isSaving = true;
 
-    const newCard = {
-      label: this.name,
-      image: this.image,
-      audio: this.audio || null,
-      duration: this.audio ? this.audioDuration : 0
-    };
-
     try {
+      const imageSrc = await this.ensurePersistentSrc(this.image, 'img', 'jpg');
+      const audioSrc = await this.ensurePersistentSrc(this.audio, 'aud', 'm4a');
+
+      const newCard: BuiltinCard = {
+        label: this.name,
+        image: imageSrc,
+        audio: audioSrc || null,
+        duration: this.audio ? this.audioDuration : 0
+      };
+
       if (this.activeTarget === 'builtin') {
-        // Save ONLY to built-in category
-        const storageKey = `${this.category}Cards`;
-        const existing = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        const storageKey = `${this.category}Cards` as const;
+        let existing = this.safeGetArray<BuiltinCard>(storageKey);
+        existing = await this.normalizeMedia(existing);
         existing.push(newCard);
-        localStorage.setItem(storageKey, JSON.stringify(existing));
+        this.trySaveWithTrim(storageKey, existing, 1);
       } else {
-        // Save ONLY to the selected custom category
         const targetId = this.selectedCustomCategoryId as string;
         const key = this.cardsKeyFor(targetId);
         const now = Date.now();
-        const existingCustom = JSON.parse(localStorage.getItem(key) || '[]');
+        const existingCustom = this.safeGetArray<any>(key);
+
         const customCard = {
           id: `${now.toString(36)}_${Math.random().toString(36).slice(2,8)}`,
           categoryId: targetId,
           type: 'photo' as const,
-          src: this.image,               // dataURL from MediaService
+          src: imageSrc,
           label: this.name,
-          audio: this.audio || null,     // ✅ include audio if present
-          duration: this.audio ? this.audioDuration : 0, // ✅ include duration
+          audio: audioSrc || null,
+          duration: this.audio ? this.audioDuration : 0,
           createdAt: now
         };
         existingCustom.push(customCard);
-        localStorage.setItem(key, JSON.stringify(existingCustom));
-              }
+        this.trySaveWithTrim(key, existingCustom, 1);
+      }
 
-      // Close or go back
       await this.closeModal({
-        card: newCard,
+        card: { label: this.name, image: imageSrc, audio: audioSrc || null, duration: this.audio ? this.audioDuration : 0 },
         category: this.activeTarget === 'builtin' ? this.category : 'custom',
         customCategoryId: this.selectedCustomCategoryId || null
       });
     } catch (e) {
       console.error(e);
-      alert('Failed to save. Please try again.');
+      alert('Failed to save. Storage is full — the newest item was kept. Consider deleting a few older flashcards.');
     } finally {
       this.isSaving = false;
     }
